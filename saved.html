@@ -284,7 +284,7 @@
       if (needsFetch && t.destination) {
         const img = document.getElementById(imgId);
         try {
-          const res = await fetch(`http://localhost:5000/get-destination-image?query=${encodeURIComponent(t.destination)}`);
+          const res = await fetch(`${API_BASE}/get-destination-image?query=${encodeURIComponent(t.destination)}`);
           if (res.ok) {
             const data = await res.json();
             if (data.image) {

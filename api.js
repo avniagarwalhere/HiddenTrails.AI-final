@@ -1,6 +1,9 @@
 /** Helpers shared by the pages. */
 (() => {
-  const API_BASE = "http://localhost:5000";
+  // Hosted: the server that sent this page is also the API.
+  // Opened as a file or through Live Server: use the local backend.
+  const isLocal = ["", "localhost", "127.0.0.1"].includes(location.hostname);
+  window.API_BASE = isLocal ? "http://localhost:5000" : location.origin;
 
   // Call the backend as the logged-in user
   window.apiFetch = async (auth, path, options = {}) => {
