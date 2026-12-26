@@ -63,6 +63,7 @@ Rules:
       headers: getGroqHeaders(),
       body: JSON.stringify({
         model: LLAMA_TEXT_MODEL,
+        reasoning_effort: "low",
         messages: [
           {
             role: "system",
@@ -73,6 +74,7 @@ Rules:
         max_tokens: 1024,
         temperature: 0.3,
       }),
+      signal: AbortSignal.timeout(30000),
     });
 
     const data = await response.json();

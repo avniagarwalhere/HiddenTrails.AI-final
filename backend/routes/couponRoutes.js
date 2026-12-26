@@ -11,9 +11,11 @@ import {
   handleRedeemCoupon,
 } from "../controllers/couponController.js";
 
+import { requireAuth } from "../middleware/requireAuth.js";
+
 const router = Router();
 
-router.get("/coupons", handleGetCoupons);
-router.post("/coupon/redeem", handleRedeemCoupon);
+router.get("/coupons", requireAuth, handleGetCoupons);
+router.post("/coupon/redeem", requireAuth, handleRedeemCoupon);
 
 export default router;

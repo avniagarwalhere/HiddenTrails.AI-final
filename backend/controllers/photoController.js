@@ -2,9 +2,10 @@
  * Photo Challenge Controller
  */
 
-import { verifyPhoto } from "../services/photoVerificationService.js";
+import { verifyPhoto, VisionUnavailableError } from "../services/photoVerificationService.js";
 import { validateGPSForChallenge, logGPSEntry } from "../services/gpsService.js";
 import { awardPhotoPoints } from "../services/rewardService.js";
+import { getDestinationImage } from "../services/imageService.js";
 import { db } from "../config/firebase.js";
 import { PHOTO_CHALLENGE } from "../config/constants.js";
 
@@ -22,60 +23,58 @@ export async function handleVerifyPhoto(req, res) {
   try {
     const {
       userImageBase64,
-      referenceImageUrl,
       challengeId,
-      userId,
       latitude,
       longitude,
       timestamp,
       mockLocationFlag,
       isGalleryUpload,
-      challengeName,
-      demoMode,
-      demoKnownImages,   // ← array of known building image URLs from frontend
     } = req.body;
+    const { userId } = req;
 
-    const DEMO_MODE = demoMode === true;
+    const DEMO_MODE = challengeId === PHOTO_CHALLENGE.DEMO_ID;
     console.log(
       "📸 VERIFY PHOTO HIT — Challenge:", challengeId,
       "| Gallery:", !!isGalleryUpload,
-      "| Demo:", DEMO_MODE,
-      "| Known images:", (demoKnownImages || []).length
+      "| Demo:", DEMO_MODE
     );
 
-    if (!userImageBase64 || !referenceImageUrl) {
-      return res.status(400).json({ error: "Both images are required" });
+    if (!userImageBase64) {
+      return res.status(400).json({ error: "A photo is required" });
     }
-    if (!challengeId) {
+    if (!challengeId || typeof challengeId !== "string" || challengeId.includes("/")) {
       return res.status(400).json({ error: "Challenge ID is required" });
     }
 
-    const landmarkName =
-      PHOTO_CHALLENGE.LANDMARK_NAMES[challengeId] ||
-      challengeName ||
-      "a famous landmark";
+    // Name, points, place and reference photo come from the server, never from the
+    // browser. Otherwise anyone could invent a challenge and pass it.
+    let landmarkName = PHOTO_CHALLENGE.LANDMARK_NAMES[challengeId];
+    let fullPoints = PHOTO_CHALLENGE.POINTS[challengeId];
+    let poiCoords = POI_COORDINATES[challengeId] || null;
+    let referenceImageUrl = PHOTO_CHALLENGE.REFERENCE_IMAGES[challengeId];
+
+    if (!landmarkName) {
+      // Challenges made from a trip live in Firestore
+      const challenge = (await db.collection("photoChallenges").doc(challengeId).get()).data();
+      if (!challenge?.name || challenge.userId !== userId) {
+        return res.status(404).json({ error: "Challenge not found" });
+      }
+      landmarkName = challenge.name;
+      fullPoints = challenge.points || 100;
+      if (challenge.latitude && challenge.longitude) {
+        poiCoords = { latitude: challenge.latitude, longitude: challenge.longitude };
+      }
+      // Same search the page uses for the card's photo
+      referenceImageUrl = challenge.image || await getDestinationImage(
+        `${challenge.name} ${challenge.destination || ""} landmark photography`
+      );
+    }
 
     // ── GPS Validation (skipped entirely for demo) ────────────────────────
     let gpsValidation = { valid: true, errors: [] };
     let userWasNearLocation = true;
 
-    if (!DEMO_MODE && latitude && longitude && userId) {
-      let poiCoords = POI_COORDINATES[challengeId] || null;
-
-      if (!poiCoords) {
-        try {
-          const challengeDoc = await db.collection("photoChallenges").doc(challengeId).get();
-          if (challengeDoc.exists) {
-            const cData = challengeDoc.data();
-            if (cData.latitude && cData.longitude) {
-              poiCoords = { latitude: cData.latitude, longitude: cData.longitude };
-            }
-          }
-        } catch (lookupErr) {
-          console.warn("⚠️ Could not look up dynamic challenge coords:", lookupErr.message);
-        }
-      }
-
+    if (!DEMO_MODE && latitude && longitude) {
       if (poiCoords) {
         gpsValidation = await validateGPSForChallenge(
           {
@@ -105,7 +104,7 @@ export async function handleVerifyPhoto(req, res) {
     }
 
     // ── AI Vision Verification ────────────────────────────────────────────
-    // Pass demoMode + demoKnownImages into service so it can:
+    // In demo mode the service will:
     //   • Use strict building-only prompt for demo live photos
     //   • Do fingerprint-based gallery check for demo gallery uploads
     const verificationResult = await verifyPhoto(
@@ -114,7 +113,7 @@ export async function handleVerifyPhoto(req, res) {
       landmarkName,
       !!isGalleryUpload,
       DEMO_MODE,
-      demoKnownImages || []
+      PHOTO_CHALLENGE.DEMO_KNOWN_IMAGES
     );
 
     // ── Points Calculation ────────────────────────────────────────────────
@@ -129,7 +128,7 @@ export async function handleVerifyPhoto(req, res) {
       if (isGalleryUpload) {
         if (verificationResult.demoGalleryMatch) {
           // Known building photo from gallery → give demo points (no liveness bonus)
-          points  = PHOTO_CHALLENGE.POINTS[challengeId] || 50;
+          points  = fullPoints;
           message = `🎓 Campus verified via gallery! Demo challenge complete. (Gallery photos earn points in demo mode.)`;
           console.log("✅ Demo gallery: known building matched → points:", points);
         } else {
@@ -141,7 +140,7 @@ export async function handleVerifyPhoto(req, res) {
       // ── DEMO: live photo ──────────────────────────────────────────────
       } else {
         if (matchValid) {
-          points  = PHOTO_CHALLENGE.POINTS[challengeId] || 50;
+          points  = fullPoints;
           message = `🎓 Building detected! Demo challenge complete. Welcome to Banasthali Vidyapeeth! ${verificationResult.reason || ""}`;
           console.log("✅ Demo live: building matched → points:", points);
         } else {
@@ -161,7 +160,7 @@ export async function handleVerifyPhoto(req, res) {
           message = `📍 Photo verified but you're not at ${landmarkName}! Visit in person for full points.`;
           console.log("🛡️ Anti-exploit: GPS mismatch — partial points only");
         } else {
-          points  = PHOTO_CHALLENGE.POINTS[challengeId] || 100;
+          points  = fullPoints;
           message = `🎉 Amazing! Your live photo of ${landmarkName} is verified! ${verificationResult.reason || ""}`;
         }
       } else if (isGalleryUpload && matchValid) {
@@ -180,8 +179,12 @@ export async function handleVerifyPhoto(req, res) {
 
     // ── Award Points ──────────────────────────────────────────────────────
     let rewardResult = null;
-    if (userId && points > 0 && !DEMO_MODE) {
+    if (points > 0) {
       rewardResult = await awardPhotoPoints(userId, challengeId, points, verificationResult, db);
+      if (rewardResult.alreadyCompleted) {
+        points  = 0;
+        message = `You've already completed ${landmarkName}, so no extra points this time.`;
+      }
     }
 
     console.log(
@@ -200,12 +203,15 @@ export async function handleVerifyPhoto(req, res) {
       points,
       message,
       challengeId,
-      totalPoints: rewardResult?.totalPoints || null,
+      totalPoints: rewardResult?.totalPoints ?? null,
       level: rewardResult?.level || null,
       demo: DEMO_MODE,
     });
 
   } catch (error) {
+    if (error instanceof VisionUnavailableError) {
+      return res.status(503).json({ error: error.message });
+    }
     console.error("❌ Photo verification error:", error);
     res.status(500).json({ error: "Photo verification failed", details: error.message });
   }

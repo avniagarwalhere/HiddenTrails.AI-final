@@ -41,6 +41,11 @@
     ::-webkit-scrollbar-track { background: #f1f5f9; }
     ::-webkit-scrollbar-thumb { background: #10b981; border-radius: 10px; }
   </style>
+  <script src="dialog.js" defer></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="api.js" defer></script>
 </head>
 
 <body class="font-sans text-gray-800">
@@ -76,6 +81,7 @@
     <a href="rewards.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition">
       <i class="fa-solid fa-gift"></i> Rewards
     </a>
+    <a href="upload-gem.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition"><i class="fa-solid fa-gem"></i> Upload Gem</a>
     
   </aside>
 
@@ -108,9 +114,9 @@
     "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
 
   const firebaseConfig = {
-    apiKey: "AIzaSyAVmXdDq2mqxRpn10KomHJxzFA7v-aJnEU",
-    authDomain: "hiddentrails-ai.firebaseapp.com",
-    projectId: "hiddentrails-ai"
+    apiKey: "AIzaSyDNqBHFNhpefmlX8JOdd2j4AQLF9oVDCrY",
+    authDomain: "hiddentrails-ai-b5b73.firebaseapp.com",
+    projectId: "hiddentrails-ai-b5b73"
   };
 
   const app = initializeApp(firebaseConfig);
@@ -125,7 +131,7 @@
 
   // Delete trip function — also removes associated photo challenges
   window.deleteTrip = async function(tripId, el) {
-    if (!confirm("Delete this trip? This will also remove associated photo challenges.")) return;
+    if (!await showConfirm("Delete this trip? This will also remove associated photo challenges.", "Delete")) return;
     try {
       // First, get the trip data to know the destination
       const { getDoc } = await import("https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js");
@@ -138,8 +144,9 @@
       // Also delete associated photo challenges via backend
       if (tripData && tripData.destination && tripData.userId) {
         try {
-          await fetch(
-            `http://localhost:5000/photo-challenges/${tripData.userId}/${encodeURIComponent(tripData.destination)}`,
+          await apiFetch(
+            auth,
+            `/photo-challenges/${tripData.userId}/${encodeURIComponent(tripData.destination)}`,
             { method: "DELETE" }
           );
           console.log(`🗑️ Deleted photo challenges for ${tripData.destination}`);
@@ -239,28 +246,23 @@
       card.innerHTML = `
         <a href="itinerary.html?id=${docSnap.id}" class="block">
           <div class="relative h-52 overflow-hidden">
-            <img id="${imgId}" src="${needsFetch ? '' : heroImage}"
-                 class="w-full h-full object-cover transition duration-500 group-hover:scale-110"
+            <img id="${imgId}" ${needsFetch ? '' : `src="${escapeHtml(heroImage)}"`} alt="${escapeHtml(t.destination)}"
+                 class="${needsFetch ? 'skeleton ' : ''}w-full h-full object-cover transition duration-500 group-hover:scale-110"
                  style="${needsFetch ? 'background:#e2e8f0;' : ''}">
             <div class="absolute top-4 right-4 status-badge px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider">
-              ${style}
+              ${escapeHtml(style)}
             </div>
           </div>
 
           <div class="p-6">
-            <h3 class="text-xl font-bold mb-2 group-hover:text-green-400 transition">${t.destination}</h3>
+            <h3 class="text-xl font-bold mb-2 group-hover:text-green-400 transition">${escapeHtml(t.destination)}</h3>
 
             <div class="flex items-center gap-4 text-xs text-gray-400 mb-4 font-medium">
               <span><i class="fa-solid fa-calendar-day mr-1 text-green-400"></i> ${daysCount} Days</span>
-              <span><i class="fa-solid fa-wallet mr-1 text-green-400"></i> ₹${t.total_estimated_cost || t.budget || "-"}</span>
+              <span><i class="fa-solid fa-wallet mr-1 text-green-400"></i> ₹${escapeHtml(t.total_estimated_cost || t.budget || "-")}</span>
             </div>
 
-            ${t.arrivalDate ? `<p class="text-xs text-gray-500 mb-4"><i class="fa-solid fa-plane-departure mr-1"></i> ${t.arrivalDate} → ${t.returnDate}</p>` : ''}
-
-            <div class="flex items-center justify-between p-3 bg-gray-50 rounded-xl mb-4">
-              <span class="text-[10px] font-bold text-gray-500 uppercase tracking-widest">Hidden Score</span>
-              <span class="text-green-400 font-black">${t.hidden_score || "8.2"} <small class="text-[10px] opacity-60">/ 10</small></span>
-            </div>
+            ${t.arrivalDate ? `<p class="text-xs text-gray-500 mb-4"><i class="fa-solid fa-plane-departure mr-1"></i> ${escapeHtml(t.arrivalDate)} → ${escapeHtml(t.returnDate)}</p>` : ''}
 
             <div class="w-full text-center py-3 rounded-xl bg-green-500 group-hover:bg-green-600 text-white text-sm font-bold transition">
               View Itinerary <i class="fa-solid fa-arrow-right ml-2 text-xs"></i>
@@ -280,12 +282,13 @@
 
       // If this trip has a stale/fallback image, fetch a real one from the API
       if (needsFetch && t.destination) {
+        const img = document.getElementById(imgId);
         try {
           const res = await fetch(`http://localhost:5000/get-destination-image?query=${encodeURIComponent(t.destination)}`);
           if (res.ok) {
             const data = await res.json();
             if (data.image) {
-              document.getElementById(imgId).src = data.image;
+              img.src = data.image;
               // Save it back to Firebase so next load is instant
               await updateDoc(doc(db, "trips", docSnap.id), { hero_image: data.image });
             }
@@ -293,6 +296,7 @@
         } catch (e) {
           console.warn("Failed to fetch hero image for", t.destination);
         }
+        if (!img.src) img.src = `${FALLBACK_URLS[0]}?auto=format&fit=crop&w=800&q=80`;
       }
     });
   }

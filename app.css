@@ -1,0 +1,62 @@
+/* Shared look for the logged-in pages: readable colours, focus states, phone layout. */
+
+/* ── Readable text on light backgrounds ── */
+nav .text-green-400, aside .text-green-400, main .text-green-400,
+nav .hover\:text-green-400:hover, main .text-green-500 { color: #15803d; }
+aside .sidebar-active { color: #15803d; }
+main .text-gray-400 { color: #6b7280; }
+main .text-amber-400 { color: #b45309; }
+main .text-blue-400 { color: #2563eb; }
+main .text-purple-400 { color: #7e22ce; }
+main .text-red-400, nav .text-red-400 { color: #b91c1c; }
+main .bg-green-500 { background-color: #16a34a; }
+main .bg-green-500:hover, main .group:hover .group-hover\:bg-green-600 { background-color: #15803d; }
+main .group:hover .group-hover\:text-white, nav .hover\:text-white:hover { color: #fff; }
+main .status-badge { background: #fff; color: #15803d; border-color: transparent; box-shadow: 0 2px 8px rgba(0,0,0,.2); }
+main .btn-primary, #uploadBtn { color: #fff; background: linear-gradient(135deg, #059669, #15803d); }
+main .redeem-btn:not(:disabled) { background: #15803d; color: #fff; }
+
+/* ── Cards, forms, focus ── */
+main .glass-card, main .glass-form, main .trip-card, main .challenge-card { background: #fff; box-shadow: 0 1px 3px rgba(15,23,42,.06); }
+main select.custom-input {
+  appearance: none; padding-right: 44px;
+  background: #fff url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' fill='none' stroke='%236b7280' stroke-width='2'%3E%3Cpath d='m3 6 5 5 5-5'/%3E%3C/svg%3E") no-repeat right 16px center !important;
+}
+a:focus-visible, button:focus-visible { outline: 3px solid #86efac; outline-offset: 2px; }
+
+.skeleton { background: linear-gradient(90deg, #e2e8f0 25%, #f1f5f9 50%, #e2e8f0 75%); background-size: 200% 100%; animation: shimmer 1.4s infinite; }
+@keyframes shimmer { to { background-position: -200% 0; } }
+
+/* ── Phones and small tablets: the sidebar becomes a bottom tab bar ── */
+@media (max-width: 767px) {
+  body { padding-bottom: 72px; }
+  body > nav { padding: 12px 16px; }
+  body > nav .space-x-8 > a:not(:last-child) { display: none; }
+  aside.glass-sidebar {
+    position: fixed; inset: auto 0 0 0; z-index: 60; width: 100%; padding: 6px 4px calc(6px + env(safe-area-inset-bottom));
+    display: flex; border-right: 0; border-top: 1px solid #e2e8f0; background: #fff;
+  }
+  aside.glass-sidebar > p, aside.glass-sidebar > div { display: none; }
+  aside.glass-sidebar > a {
+    flex: 1; min-width: 0; margin: 0 !important; padding: 6px 2px; flex-direction: column; gap: 4px;
+    font-size: 10px; line-height: 1.1; text-align: center; border-color: transparent; border-radius: 12px;
+  }
+  aside.glass-sidebar > a > i { font-size: 18px; }
+  main { min-width: 0; }
+  body main.p-12 { padding: 24px 16px; }
+  main .glass-form.p-10, main .glass-card.p-10 { padding: 24px 20px; }
+  main .glass-card.p-8 { padding: 20px; }
+  main .rounded-\[32px\] { border-radius: 24px; }
+  main header.mb-12 { margin-bottom: 24px; }
+  main header.flex { flex-wrap: wrap; gap: 16px; }
+  main #generateBtn, main #uploadBtn { font-size: 16px; letter-spacing: .04em; }
+  #heroSection { height: 240px; }
+  #heroSection .p-10 { padding: 20px; }
+  #tripTitle { font-size: 24px; line-height: 1.2; }
+  .chatbot-btn { bottom: 88px !important; right: 16px !important; }
+  .chat-container { right: 12px !important; left: 12px; bottom: 88px !important; width: auto !important; height: min(500px, 70vh) !important; z-index: 1001 !important; }
+  .camera-panel { padding: 20px !important; }
+  .glass-card:hover, .trip-card:hover, .challenge-card:hover { transform: none !important; }
+}
+
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; } }

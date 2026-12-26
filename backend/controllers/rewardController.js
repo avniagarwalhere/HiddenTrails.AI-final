@@ -44,11 +44,8 @@ export async function handleGetRewards(req, res) {
  */
 export async function handleClaimTripReward(req, res) {
   try {
-    const { userId, gpsPoints, visitedPOIs } = req.body;
-
-    if (!userId) {
-      return res.status(400).json({ error: "User ID is required" });
-    }
+    const { userId } = req;
+    const { gpsPoints, visitedPOIs } = req.body;
 
     if (!gpsPoints || !Array.isArray(gpsPoints) || gpsPoints.length < 2) {
       return res.status(400).json({ error: "Valid GPS data is required" });

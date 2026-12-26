@@ -32,56 +32,93 @@ export async function awardPhotoPoints(
   verificationResult,
   db
 ) {
-  // Save the completed challenge record
-  await db.collection("photoChallenges").add({
-    userId,
-    challengeId,
-    pointsAwarded: points,
-    landmarkMatchScore: verificationResult.landmarkMatchScore,
-    livenessScore: verificationResult.livenessScore,
-    completedAt: new Date(),
-  });
-
-  // Update user's total points
   const userRef = db.collection("users").doc(userId);
-  const userDoc = await userRef.get();
+  const challengeRef = db.collection("photoChallenges").doc(challengeId);
 
-  let currentPoints = 0;
-  if (userDoc.exists) {
-    currentPoints = userDoc.data().rewardPoints || 0;
-  }
+  // One transaction, so a challenge can only ever be paid once
+  const result = await db.runTransaction(async (tx) => {
+    const [userDoc, challengeDoc] = await Promise.all([tx.get(userRef), tx.get(challengeRef)]);
+    const user = userDoc.data() || {};
+    const completed = user.completedChallenges || [];
+    const currentPoints = user.rewardPoints || 0;
 
-  const newTotal = currentPoints + points;
-  const newLevel = getLevel(newTotal);
+    if (completed.includes(challengeId)) {
+      return { alreadyCompleted: true, totalPoints: currentPoints, level: getLevel(currentPoints) };
+    }
 
-  // Upsert user document with updated points and level
-  await userRef.set(
-    {
-      rewardPoints: newTotal,
-      level: newLevel.name,
-      levelNumber: newLevel.level,
-      updatedAt: new Date(),
-    },
-    { merge: true }
-  );
+    const newTotal = currentPoints + points;
+    const newLevel = getLevel(newTotal);
+    const now = new Date();
 
-  // Log reward history for cap checking
-  await userRef.collection("rewardHistory").add({
-    type: "photo_challenge",
-    challengeId,
-    points,
-    claimedAt: new Date(),
+    tx.set(
+      userRef,
+      {
+        rewardPoints: newTotal,
+        completedChallenges: [...completed, challengeId],
+        level: newLevel.name,
+        levelNumber: newLevel.level,
+        updatedAt: now,
+      },
+      { merge: true }
+    );
+    if (challengeDoc.exists) tx.update(challengeRef, { completed: true });
+    tx.set(db.collection("photoChallenges").doc(), {
+      userId,
+      challengeId,
+      pointsAwarded: points,
+      landmarkMatchScore: verificationResult.landmarkMatchScore,
+      livenessScore: verificationResult.livenessScore,
+      completedAt: now,
+    });
+    tx.set(userRef.collection("rewardHistory").doc(), {
+      type: "photo_challenge",
+      challengeId,
+      points,
+      claimedAt: now,
+    });
+
+    return { alreadyCompleted: false, totalPoints: newTotal, level: newLevel };
   });
 
   console.log(
-    `✅ Photo reward: +${points} pts for ${userId} (${challengeId}) → Total: ${newTotal}`
+    result.alreadyCompleted
+      ? `ℹ️ ${userId} already completed ${challengeId}, no points added`
+      : `✅ Photo reward: +${points} pts for ${userId} (${challengeId}) → Total: ${result.totalPoints}`
   );
 
-  return {
-    success: true,
-    totalPoints: newTotal,
-    level: newLevel,
-  };
+  return { success: true, ...result };
+}
+
+/**
+ * Make the campus demo challenge playable again and take its points back.
+ * Refused once those points are spent, or resetting would give endless free points.
+ */
+export async function resetDemoChallenge(userId, db) {
+  const userRef = db.collection("users").doc(userId);
+  const { DEMO_ID, POINTS } = PHOTO_CHALLENGE;
+
+  return db.runTransaction(async (tx) => {
+    const user = (await tx.get(userRef)).data() || {};
+    const completed = user.completedChallenges || [];
+    const newTotal = (user.rewardPoints || 0) - POINTS[DEMO_ID];
+
+    if (!completed.includes(DEMO_ID)) {
+      return { success: false, error: "The demo challenge is not completed yet, so there is nothing to reset." };
+    }
+    if (newTotal < 0) {
+      return { success: false, error: `You need ${POINTS[DEMO_ID]} points to reset the demo, because it takes back the points it gave you.` };
+    }
+
+    const level = getLevel(newTotal);
+    tx.update(userRef, {
+      rewardPoints: newTotal,
+      completedChallenges: completed.filter((id) => id !== DEMO_ID),
+      level: level.name,
+      levelNumber: level.level,
+      updatedAt: new Date(),
+    });
+    return { success: true, totalPoints: newTotal };
+  });
 }
 
 /**
@@ -207,7 +244,7 @@ export async function getUserRewards(userId, db) {
 
   const completedChallenges = [];
   challengeSnap.forEach((doc) => {
-    completedChallenges.push(doc.data().challengeId);
+    if (doc.data().challengeId) completedChallenges.push(doc.data().challengeId);
   });
 
   return {

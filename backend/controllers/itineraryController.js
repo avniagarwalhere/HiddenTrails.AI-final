@@ -12,6 +12,7 @@ import {
 } from "../services/itineraryService.js";
 import { generatePhotoChallenges } from "../services/challengeService.js";
 import { db } from "../config/firebase.js";
+import { ITINERARY } from "../config/constants.js";
 
 /**
  * POST /generate-itinerary
@@ -20,7 +21,9 @@ import { db } from "../config/firebase.js";
  */
 export async function handleGenerateItinerary(req, res) {
   try {
-    const { destination, days, preference, budget, userId, arrivalDate, returnDate } = req.body;
+    const { destination, days, preference, arrivalDate, returnDate } = req.body;
+    const budget = Number(req.body.budget);
+    const { userId } = req;
 
     console.log(
       "🗺️ ITINERARY HIT:",
@@ -60,9 +63,9 @@ export async function handleGenerateItinerary(req, res) {
     }
 
     // Budget validation
-    if (!budget || budget < 1000) {
+    if (!(budget >= ITINERARY.MIN_BUDGET && budget <= ITINERARY.MAX_BUDGET)) {
       return res.status(400).json({
-        error: "Budget must be at least ₹1000"
+        error: "Budget must be between ₹1,000 and ₹1,00,000"
       });
     }
 
@@ -71,36 +74,18 @@ export async function handleGenerateItinerary(req, res) {
       destination,
       days: days || 3,
       preference: preference || "Adventure",
-      budget: budget || 30000,
+      budget,
     });
 
-    // ✅ Sanitize budget
-    let safeBudget = budget;
-    if (safeBudget > 100000) {
-      safeBudget = 10000;
-    }
+    const tripId = await saveItineraryToFirestore(
+      userId,
+      { destination, days, budget, preference, arrivalDate, returnDate },
+      itinerary,
+      db
+    );
 
-    // ✅ Save only once
-    let tripId = null;
-    if (userId) {
-      tripId = await saveItineraryToFirestore(
-        userId,
-        {
-          destination,
-          days,
-          budget: safeBudget,
-          preference,
-          arrivalDate,
-          returnDate
-        },
-        itinerary,
-        db
-      );
-
-      // ✅ KEEP THIS INSIDE if block
-      generatePhotoChallenges(userId, destination, itinerary.days, db)
-        .catch(err => console.warn("⚠️ Challenge generation failed:", err.message));
-    }
+    generatePhotoChallenges(userId, destination, itinerary.days, db)
+      .catch(err => console.warn("⚠️ Challenge generation failed:", err.message));
 
     res.json({
       ...itinerary,
@@ -127,7 +112,10 @@ export async function handleRegenerateItinerary(req, res) {
       return res.status(400).json({ error: "Trip ID is required" });
     }
 
-    const newItinerary = await regenerateItinerary(tripId, db);
+    const newItinerary = await regenerateItinerary(tripId, req.userId, db);
+    if (!newItinerary) {
+      return res.status(404).json({ error: "Trip not found" });
+    }
 
     res.json(newItinerary);
   } catch (error) {

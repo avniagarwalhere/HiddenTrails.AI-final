@@ -37,6 +37,11 @@
     ::-webkit-scrollbar-track { background: #f1f5f9; }
     ::-webkit-scrollbar-thumb { background: #10b981; border-radius: 10px; }
   </style>
+  <script src="dialog.js" defer></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="api.js" defer></script>
 </head>
 
 <body class="font-sans text-gray-800">
@@ -72,6 +77,7 @@
     <a href="rewards.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition">
       <i class="fa-solid fa-gift"></i> Rewards
     </a>
+    <a href="upload-gem.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition"><i class="fa-solid fa-gem"></i> Upload Gem</a>
     
   </aside>
 
@@ -82,8 +88,8 @@
       <div id="heroSection" class="relative h-80 rounded-3xl overflow-hidden glass-card">
         <img id="heroImage" class="w-full h-full object-cover" alt="Destination">
         <div class="absolute inset-0 hero-overlay flex flex-col justify-end p-10">
-          <h1 id="tripTitle" class="text-4xl font-black mb-2"></h1>
-          <p id="budgetInfo" class="text-gray-300 font-medium"></p>
+          <h1 id="tripTitle" class="text-4xl font-black mb-2 text-white"></h1>
+          <p id="budgetInfo" class="text-gray-100 font-medium"></p>
         </div>
       </div>
 
@@ -126,9 +132,9 @@ import {
 } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
 
 const firebaseConfig = {
-  apiKey: "AIzaSyAVmXdDq2mqxRpn10KomHJxzFA7v-aJnEU",
-  authDomain: "hiddentrails-ai.firebaseapp.com",
-  projectId: "hiddentrails-ai",
+  apiKey: "AIzaSyDNqBHFNhpefmlX8JOdd2j4AQLF9oVDCrY",
+  authDomain: "hiddentrails-ai-b5b73.firebaseapp.com",
+  projectId: "hiddentrails-ai-b5b73",
 };
 
 const app = initializeApp(firebaseConfig);
@@ -180,44 +186,24 @@ async function loadTrip() {
     }
 
     // Hero image
-    heroImage.src = await getDestinationImage(trip.destination);
+    getDestinationImage(trip.destination).then((url) => { heroImage.src = url; });
 
     const style = trip.trip_style ?? trip.preference ?? "Custom";
     tripTitle.innerText = `${trip.destination} – ${trip.days.length} Day ${style} Trip`;
   
-    if (trip.budget > 100000) {
-  trip.budget = 10000;
-}
+const grandTotal = trip.days.reduce((sum, day) => sum + dayCost(day), 0);
 
-let grandTotal = 0;
-
-trip.days.forEach(day => {
-  const texts = [day.morning, day.afternoon, day.evening];
-
-
-  texts.forEach(text => {
-    const matches = text?.match(/₹[\d,]+/g);
-
-    if (matches) {
-      matches.forEach(m => {
-        const clean = m.replace(/[₹,]/g, '');
-        grandTotal += parseInt(clean);
-      });
-    }
-  });
-});
-
-budgetInfo.innerText = `Budget: ₹${trip.budget} | Estimated: ₹${grandTotal}`;
+budgetInfo.innerText = `Budget: ₹${Number(trip.budget).toLocaleString("en-IN")} | Estimated: ₹${grandTotal.toLocaleString("en-IN")}`;
    
 
     daysContainer.innerHTML = "";
-    let imagesUpdated = false;
+    const imageJobs = [];
 
     for (const day of trip.days) {
       const card = document.createElement("div");
       card.className = "glass-card p-8";
 
-      let imageUrl = null; // Always re-fetch images using latest logic (ignore cached)
+      // Always re-fetch images using latest logic (ignore cached)
       {
         // Smart landmark extraction from the day's activities
         const dayText = `${day.morning || ''} ${day.afternoon || ''} ${day.evening || ''}`;
@@ -263,9 +249,11 @@ budgetInfo.innerText = `Budget: ₹${trip.budget} | Estimated: ₹${grandTotal}`
           searchQuery = `${trip.destination} ${safeTitle || 'landmark'}`;
         }
         
-        imageUrl = await getDestinationImage(searchQuery);
-        day.image = imageUrl;
-        imagesUpdated = true;
+        // The text shows straight away; each photo fills in when it arrives
+        imageJobs.push(getDestinationImage(searchQuery).then((url) => {
+          day.image = url;
+          card.querySelector("img").src = url;
+        }));
       }
 
       // Extract a location name for Google Maps from the day's data
@@ -302,17 +290,17 @@ const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURICompon
 
       card.innerHTML = `
         <h2 class="text-2xl font-black mb-4 text-gray-800">
-          <span class="text-green-500">Day ${day.day}:</span> ${trip.destination}
+          <span class="text-green-500">Day ${escapeHtml(day.day)}:</span> ${escapeHtml(trip.destination)}
         </h2>
 
-        <img src="${imageUrl}" class="rounded-2xl mb-6 w-full h-72 object-cover border border-gray-200">
+        <img alt="Day ${escapeHtml(day.day)} in ${escapeHtml(trip.destination)}" class="skeleton rounded-2xl mb-6 w-full h-72 object-cover border border-gray-200">
 
         <div class="space-y-5 text-gray-600 leading-relaxed">
           <div class="flex gap-4">
             <div class="w-1 bg-amber-500 rounded-full flex-shrink-0"></div>
             <div>
               <span class="text-[10px] uppercase tracking-widest text-amber-400 font-bold">Morning</span>
-              <p class="mt-1">${day.morning}</p>
+              <p class="mt-1">${escapeHtml(day.morning)}</p>
             </div>
           </div>
 
@@ -320,7 +308,7 @@ const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURICompon
             <div class="w-1 bg-blue-500 rounded-full flex-shrink-0"></div>
             <div>
               <span class="text-[10px] uppercase tracking-widest text-blue-400 font-bold">Afternoon</span>
-              <p class="mt-1">${day.afternoon}</p>
+              <p class="mt-1">${escapeHtml(day.afternoon)}</p>
             </div>
           </div>
 
@@ -330,7 +318,7 @@ const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURICompon
               <span class="text-[10px] uppercase tracking-widest text-purple-400 font-bold">Evening</span>
               <p class="mt-1">
                 ${day.evening && day.evening !== "N/A"
-                  ? day.evening
+                  ? escapeHtml(day.evening)
                   : "Wrap up the day with a relaxed local dinner nearby."}
               </p>
             </div>
@@ -338,26 +326,10 @@ const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURICompon
         </div>
 
         <div class="mt-6 pt-4 border-t border-gray-200 flex items-center justify-between">
-          <span class="text-green-500 font-black text-lg">${(() => {
-  let total = 0;
-  const texts = [day.morning, day.afternoon, day.evening];
-
-  texts.forEach(text => {
-    const matches = text?.match(/₹[\d,]+/g); // FIXED REGEX
-
-    if (matches) {
-      matches.forEach(m => {
-        const clean = m.replace(/[₹,]/g, ''); // remove ₹ and commas
-        total += parseInt(clean);
-      });
-    }
-  });
-
-  return `₹${total}`;
-})()}</span>
+          <span class="text-green-500 font-black text-lg">₹${escapeHtml(dayCost(day).toLocaleString("en-IN"))}</span>
           <div class="flex items-center gap-3">
             <span class="text-[10px] text-gray-500 uppercase tracking-widest font-bold">Estimated Cost</span>
-            <a href="${mapsUrl}" target="_blank" rel="noopener"
+            <a href="${escapeHtml(mapsUrl)}" target="_blank" rel="noopener"
                class="inline-flex items-center gap-1.5 px-4 py-2 bg-blue-500 hover:bg-blue-600 text-white text-xs font-bold rounded-xl transition shadow-sm">
               <i class="fa-solid fa-location-dot"></i> Open in Maps
             </a>
@@ -368,7 +340,8 @@ const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURICompon
       daysContainer.appendChild(card);
     }
 
-    if (imagesUpdated) {
+    if (imageJobs.length) {
+      await Promise.all(imageJobs);
       await updateDoc(doc(db, "trips", id), { days: trip.days });
     }
 
@@ -378,17 +351,26 @@ const mapsUrl = `https://www.google.com/maps/dir/?api=1&origin=${encodeURICompon
   }
 }
 
+// Sum of the ₹ amounts in the day's text, or the AI's own estimate if it gave none
+function dayCost(day) {
+  const text = `${day.morning || ""} ${day.afternoon || ""} ${day.evening || ""}`;
+  const total = (text.match(/₹\s*[\d,]+/g) || [])
+    .reduce((sum, amount) => sum + (parseInt(amount.replace(/[^\d]/g, "")) || 0), 0);
+  return total || day.estimated_cost || 0;
+}
+
 async function getDestinationImage(query) {
+  const fallback = "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=800&q=80";
   try {
     const res = await fetch(
       `http://localhost:5000/get-destination-image?query=${encodeURIComponent(query)}`
     );
     if (!res.ok) throw new Error("Image API failed");
     const data = await res.json();
-    return data.image;
+    return data.image || fallback;
   } catch (err) {
     console.error("Image fetch failed:", err);
-    return "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=800&q=80";
+    return fallback;
   }
 }
 
@@ -396,37 +378,24 @@ loadTrip();
 
 // Regenerate Button
 regenBtn.addEventListener("click", async () => {
-  if (!confirm("Regenerate itinerary? This will replace the current one.")) return;
+  if (!await showConfirm("Regenerate itinerary? This will replace the current one.", "Regenerate")) return;
 
   regenBtn.disabled = true;
   regenBtn.innerHTML = `<i class="fa-solid fa-spinner fa-spin mr-2"></i> Regenerating...`;
 
   try {
-    const res = await fetch("http://localhost:5000/generate-itinerary", {
+    // The backend checks the trip is yours and saves the new plan
+    const res = await apiFetch(auth, "/regenerate-itinerary", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        destination: trip.destination,
-        days: trip.days.length,
-        preference: trip.preference || trip.trip_style || "Adventure",
-        budget: trip.budget
-      })
+      body: JSON.stringify({ tripId: id })
     });
 
-    const newData = await res.json();
-
-    if (!newData.days || !Array.isArray(newData.days)) {
+    if (!res.ok) {
       alert("AI regeneration failed. Try again!");
       return;
     }
 
-    await updateDoc(doc(db, "trips", id), {
-      total_estimated_cost: newData.total_estimated_cost,
-      days: newData.days,
-      regeneratedAt: new Date()
-    });
-
-    alert("Itinerary regenerated! 🔄");
+    await alert("Itinerary regenerated! 🔄");
     location.reload();
   } catch (err) {
     console.error("Regenerate error:", err);

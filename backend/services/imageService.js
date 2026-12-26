@@ -331,7 +331,7 @@ async function fetchWikipediaSummaryImage(searchTerm) {
   try {
     // Step 1: Search Wikipedia for matching article titles
     const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(searchTerm)}&limit=5&format=json`;
-    const searchRes = await fetch(searchUrl);
+    const searchRes = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
     if (!searchRes.ok) return null;
 
     const searchData = await searchRes.json();
@@ -341,7 +341,7 @@ async function fetchWikipediaSummaryImage(searchTerm) {
     // Step 2: Check each title's page summary — validate it's a PLACE article with a good image
     for (const title of titles) {
       const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
-      const summaryRes = await fetch(summaryUrl);
+      const summaryRes = await fetch(summaryUrl, { signal: AbortSignal.timeout(8000) });
       if (!summaryRes.ok) continue;
 
       const summaryData = await summaryRes.json();
@@ -389,7 +389,7 @@ async function fetchWikipediaImageSearch(searchTerm) {
   try {
     // Use search instead of exact title match for better results
     const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(searchTerm + " tourist landmark")}&srlimit=5&format=json`;
-    const searchRes = await fetch(searchUrl);
+    const searchRes = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
     if (!searchRes.ok) return null;
 
     const searchData = await searchRes.json();
@@ -408,7 +408,7 @@ async function fetchWikipediaImageSearch(searchTerm) {
 
       // Fetch the page image
       const imgUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=pageimages&format=json&pithumbsize=800&redirects=1`;
-      const imgRes = await fetch(imgUrl);
+      const imgRes = await fetch(imgUrl, { signal: AbortSignal.timeout(8000) });
       if (!imgRes.ok) continue;
 
       const imgData = await imgRes.json();
@@ -447,14 +447,14 @@ async function fetchUnsplashFallback(query) {
   try {
     // Search Wikimedia Commons for a real image file
     const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleaned + " india")}&srnamespace=6&srlimit=3&format=json`;
-    const res = await fetch(searchUrl);
+    const res = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
     if (res.ok) {
       const data = await res.json();
       const results = data.query?.search;
       if (results && results.length > 0) {
         const fileName = results[0].title.replace("File:", "");
         const fileUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=File:${encodeURIComponent(fileName)}&prop=imageinfo&iiprop=url&format=json`;
-        const fileRes = await fetch(fileUrl);
+        const fileRes = await fetch(fileUrl, { signal: AbortSignal.timeout(8000) });
         if (fileRes.ok) {
           const fileData = await fileRes.json();
           const pages = fileData.query?.pages;

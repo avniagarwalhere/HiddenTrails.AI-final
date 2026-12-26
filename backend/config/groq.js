@@ -21,8 +21,9 @@ if (!GROQ_API_KEY) {
 }
 
 // Model identifiers — update these when upgrading to newer models
-export const LLAMA_TEXT_MODEL = "llama-3.1-8b-instant"; // Fast text generation
-export const LLAMA_VISION_MODEL = "meta-llama/llama-4-scout-17b-16e-instruct"; // Multimodal vision
+export const LLAMA_TEXT_MODEL = "openai/gpt-oss-120b"; // Text generation
+export const CHATBOT_MODEL = "openai/gpt-oss-20b"; // Chatbot only, so chats do not use up the itinerary limit
+export const LLAMA_VISION_MODEL = "qwen/qwen3.8-27b"; // Multimodal vision
 
 /**
  * Helper to build the Authorization header for Groq API calls.

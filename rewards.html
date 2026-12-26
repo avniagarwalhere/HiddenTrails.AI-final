@@ -134,6 +134,11 @@
       animation: redeemPop 0.4s ease;
     }
   </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="dialog.js" defer></script>
+  <script src="api.js" defer></script>
 </head>
 
 <body class="font-sans text-gray-800">
@@ -146,7 +151,7 @@
   <div class="flex items-center space-x-8 font-medium text-gray-600">
     <a href="dashboard.html" class="hover:text-green-400 transition">Home</a>
     <a href="saved.html" class="hover:text-green-400 transition">Saved</a>
-    <a href="auth.html" class="bg-red-500/20 text-red-400 px-5 py-2 rounded-xl border border-red-500/50 hover:bg-red-600 transition">Logout</a>
+    <a href="#" id="logoutBtn" class="bg-red-500/20 text-red-400 px-5 py-2 rounded-xl border border-red-500/50 hover:bg-red-600 transition">Logout</a>
   </div>
 </nav>
 
@@ -169,6 +174,7 @@
     <a href="rewards.html" class="flex items-center gap-3 p-4 bg-green-500/20 text-green-400 rounded-2xl font-bold border border-green-500/30">
       <i class="fa-solid fa-gift"></i> Rewards
     </a>
+    <a href="upload-gem.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition"><i class="fa-solid fa-gem"></i> Upload Gem</a>
     
   </aside>
 
@@ -214,7 +220,7 @@
           </div>
         </div>
         <div class="flex items-center gap-3">
-          <span id="challengeBadge" class="bg-amber-500 text-white text-xs font-black px-3 py-1 rounded-full">6 Active</span>
+          <span id="challengeBadge" class="bg-amber-500 text-white text-xs font-black px-3 py-1 rounded-full">0 completed</span>
           <i class="fa-solid fa-arrow-right text-amber-400"></i>
         </div>
       </div>
@@ -253,14 +259,14 @@
 
 <script type="module">
 import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
-import { getAuth, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
-import { getFirestore, doc, getDoc, updateDoc } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
+import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
+import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
 
 /* ================= FIREBASE ================= */
 const app = initializeApp({
-  apiKey: "AIzaSyAVmXdDq2mqxRpn10KomHJxzFA7v-aJnEU",
-  authDomain: "hiddentrails-ai.firebaseapp.com",
-  projectId: "hiddentrails-ai",
+  apiKey: "AIzaSyDNqBHFNhpefmlX8JOdd2j4AQLF9oVDCrY",
+  authDomain: "hiddentrails-ai-b5b73.firebaseapp.com",
+  projectId: "hiddentrails-ai-b5b73",
 });
 
 const auth = getAuth(app);
@@ -300,23 +306,20 @@ function getLevel(pts) {
 }
 
 /* ================= COUPONS ================= */
-const allCouponMilestones = [
-  { at: 100,  cost: 80,   code: 'TRAIL10',   discount: '10% OFF',   brand: 'MakeMyTrip',       icon: '✈️',  color: '#3b82f6',  desc: 'Flights' },
-  { at: 150,  cost: 120,  code: 'FOOD15',    discount: '15% OFF',   brand: 'Zomato',           icon: '🍔',  color: '#ef4444',  desc: 'Food' },
-  { at: 250,  cost: 200,  code: 'HIDDEN25',  discount: '25% OFF',   brand: 'Goibibo',          icon: '🏨',  color: '#f59e0b',  desc: 'Hotels' },
-
-  { at: 350,  cost: 280,  code: 'CAFE35',    discount: '₹350 OFF',  brand: 'Starbucks',        icon: '☕',  color: '#059669',  desc: 'Drinks' },
-  { at: 400,  cost: 350,  code: 'EXPLORE40', discount: '₹400 OFF',  brand: 'IRCTC',            icon: '🚂',  color: '#6366f1',  desc: 'Train tickets' },
-  { at: 500,  cost: 420,  code: 'SHOP50',    discount: '₹500 OFF',  brand: 'Amazon',           icon: '📦',  color: '#f97316',  desc: 'Shopping' },
-
-  { at: 600,  cost: 500,  code: 'WANDER50',  discount: '50% OFF',   brand: 'Zostel',           icon: '🏕️',  color: '#8b5cf6',  desc: 'Hostels' },
-  { at: 800,  cost: 700,  code: 'EPIC80',    discount: '₹800 OFF',  brand: 'Cleartrip',        icon: '🛫',  color: '#ec4899',  desc: 'Flights' },
-  { at: 1000, cost: 900,  code: 'LEGEND',    discount: '₹1500 OFF', brand: 'Booking.com',      icon: '🌍',  color: '#0ea5e9',  desc: 'Hotels' }
-];
+// The list lives on the server, which also checks the points when redeeming
+let allCouponMilestones = [];
 
 /* ================= RENDER ALL ================= */
 async function renderAll() {
   const userData = await readUser();
+  if (!allCouponMilestones.length) {
+    try {
+      const res = await apiFetch(auth, '/coupons');
+      if (res.ok) allCouponMilestones = (await res.json()).coupons;
+    } catch (err) {
+      console.error("Could not load the coupon store:", err);
+    }
+  }
 
   renderPoints(userData);
   renderCouponStore(userData);
@@ -365,11 +368,11 @@ function renderCoupons(userData) {
   coupons.forEach(c => {
     grid.innerHTML += `
       <div class="coupon-card p-6">
-        <h4 class="font-bold text-lg">${c.brand}</h4>
-        <p class="text-sm text-gray-500 mb-2">${c.discount}</p>
+        <h4 class="font-bold text-lg">${escapeHtml(c.brand)}</h4>
+        <p class="text-sm text-gray-500 mb-2">${escapeHtml(c.discount)}</p>
 
         <div class="coupon-code px-4 py-2 text-center text-sm font-bold mt-3">
-          ${c.code}
+          ${escapeHtml(c.code)}
         </div>
       </div>
     `;
@@ -383,18 +386,25 @@ window.redeemCoupon = async function(code) {
   const coupons = userData.coupons || [];
 
   const m = allCouponMilestones.find(c => c.code === code);
-  if (!m || pts < m.cost) return;
+  if (!m || pts < m.at || coupons.find(c => c.code === code)) return;
+  if (!await showConfirm(`Spend ${m.cost} points on ${m.discount} at ${m.brand}?`, "Redeem")) return;
 
-  if (!coupons.find(c => c.code === code)) {
-    coupons.push(m);
+  try {
+    const res = await apiFetch(auth, '/coupon/redeem', {
+      method: 'POST',
+      body: JSON.stringify({ couponCode: code })
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      alert(data.error);
+      return;
+    }
+    await renderAll();
+    alert(`🎉 Coupon redeemed! Your code is ${m.code}.`);
+  } catch (err) {
+    console.error("Redeem error:", err);
+    alert("Failed to redeem the coupon. Please try again.");
   }
-
-  await updateDoc(doc(db, 'users', currentUserId), {
-    rewardPoints: pts - m.cost,
-    coupons: coupons
-  });
-
-  await renderAll();
 };
 
 /* ================= COUPONS ================= */
@@ -404,12 +414,16 @@ function renderCouponStore(userData) {
   const grid = document.getElementById('storeGrid');
   grid.innerHTML = '';
 
+  if (!allCouponMilestones.length) {
+    grid.innerHTML = '<p class="text-gray-500 text-sm">The coupon store could not be loaded. Check that the backend is running, then refresh.</p>';
+  }
+
   allCouponMilestones.forEach(m => {
     const isRedeemed = coupons.find(c => c.code === m.code);
     const progress = Math.min(100, (pts / m.at) * 100);
 
     grid.innerHTML += `
-      <div class="store-card ${isRedeemed ? '' : 'locked'}">
+      <div class="store-card ${isRedeemed || pts >= m.at ? '' : 'locked'}">
         
         <div class="brand-strip" style="background:${m.color}"></div>
 
@@ -450,13 +464,13 @@ function renderCouponStore(userData) {
                 ? `<span class="text-green-500 text-xs font-bold">
                     <i class="fa-solid fa-check"></i> Redeemed
                    </span>`
-                : pts >= m.cost
+                : pts >= m.at
                   ? `<button class="redeem-btn"
                             onclick="redeemCoupon('${m.code}')">
                         Redeem
                      </button>`
                   : `<button class="redeem-btn" disabled>
-                        Need ${m.cost - pts} pts
+                        Need ${m.at - pts} more pts
                      </button>`
             }
           </div>
@@ -475,7 +489,7 @@ function renderBadges(userData) {
 
   const badges = [
     {
-      name: 'Explorer', desc: 'First trip completed', icon: 'fa-earth-americas',
+      name: 'Explorer', desc: 'Completed your first photo challenge', icon: 'fa-earth-americas',
       color: 'blue', unlocked: completed.length >= 1
     },
     {
@@ -483,7 +497,7 @@ function renderBadges(userData) {
       color: 'purple', unlocked: completed.length >= 3
     },
     {
-      name: 'Sharpshooter', desc: 'Completed all challenges', icon: 'fa-bullseye',
+      name: 'Sharpshooter', desc: 'Completed 6 photo challenges', icon: 'fa-bullseye',
       color: 'red', unlocked: completed.length >= 6
     },
     {
@@ -529,16 +543,17 @@ function renderBadges(userData) {
 function updateChallengeBadge(userData) {
   const completed = userData.completedChallenges || [];
 
-  const totalChallenges = 18; // match photo page
-  const remaining = Math.max(0, totalChallenges - completed.length);
-
-  document.getElementById('challengeBadge').textContent =
-    remaining > 0 ? `${remaining} Active` : 'All Done!';
+  document.getElementById('challengeBadge').textContent = `${completed.length} completed`;
 }
 
 /* ================= AUTH ================= */
+document.getElementById("logoutBtn").addEventListener("click", () => {
+  signOut(auth).then(() => window.location.href = "auth.html");
+});
 onAuthStateChanged(auth, async (user) => {
-  if (user) {
+  if (!user) {
+    window.location.href = "auth.html";
+  } else {
     currentUserId = user.uid;
     await renderAll();   // ✅ SYNC FIX
   }

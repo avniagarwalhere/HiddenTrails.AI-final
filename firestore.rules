@@ -1,0 +1,46 @@
+rules_version = '2';
+
+// The Node backend uses the Admin SDK, which bypasses these rules.
+// They only control what the browser pages can do.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    // signup.html, rewards.html, photo-challenge.html
+    // users/{uid}/rewardHistory is backend-only, so it is not matched here.
+    // Points, coupons and completed challenges are changed only by the backend.
+    match /users/{uid} {
+      allow get: if signedIn() && request.auth.uid == uid;
+      allow create: if signedIn() && request.auth.uid == uid
+                    && request.resource.data.keys().hasOnly(
+                         ['name', 'email', 'rewardPoints', 'level', 'completedChallenges', 'createdAt'])
+                    && request.resource.data.rewardPoints == 0
+                    && request.resource.data.level == 'Rookie'
+                    && request.resource.data.completedChallenges == [];
+      allow update: if signedIn() && request.auth.uid == uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['name']);
+    }
+
+    // saved.html, itinerary.html
+    match /trips/{tripId} {
+      allow read, delete: if signedIn() && resource.data.userId == request.auth.uid;
+      allow create: if signedIn() && request.resource.data.userId == request.auth.uid;
+      allow update: if signedIn()
+                    && resource.data.userId == request.auth.uid
+                    && request.resource.data.userId == request.auth.uid;
+    }
+
+    // upload-gem.html
+    match /pois/{poiId} {
+      allow create: if signedIn()
+                    && request.resource.data.uploadedBy == request.auth.uid
+                    && request.resource.data.verified == false;
+    }
+
+    // Not listed = denied to browsers. Backend-only collections:
+    // photoChallenges, coupons, gpsLogs, touristPlaces
+  }
+}

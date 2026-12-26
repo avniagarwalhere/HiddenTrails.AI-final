@@ -10,7 +10,7 @@ import fetch from "node-fetch";
 import {
   GROQ_BASE_URL,
   getGroqHeaders,
-  LLAMA_TEXT_MODEL,
+  CHATBOT_MODEL,
 } from "../config/groq.js";
 import { CHATBOT } from "../config/constants.js";
 
@@ -29,7 +29,13 @@ const SYSTEM_PROMPT = {
 - You know about Indian destinations in depth: local cuisine, budget tips, best seasons, cultural etiquette
 - You suggest eco-friendly alternatives when possible (trains over flights, local stays over chains, etc.)
 - When asked about a destination, include a practical tip and a hidden gem recommendation
-- You speak in a casual, Gen-Z friendly tone without being cringe`,
+- You speak in a casual, Gen-Z friendly tone without being cringe
+
+Formatting (your reply appears in a small chat window):
+- Keep replies under 150 words, or under 300 words when the user asks for a full plan
+- Use short lines, "•" for lists and **bold** for key words only
+- Never use tables, # headings, single * italics, > quotes, links or HTML tags
+- Give prices in Indian rupees (₹)`,
 };
 
 /**
@@ -62,12 +68,14 @@ export async function chat(sessionId, message) {
     method: "POST",
     headers: getGroqHeaders(),
     body: JSON.stringify({
-      model: LLAMA_TEXT_MODEL,
+      model: CHATBOT_MODEL,
+      reasoning_effort: "low",
       messages,
       max_tokens: CHATBOT.MAX_TOKENS,
       temperature: CHATBOT.TEMPERATURE,
       stop: null,
     }),
+    signal: AbortSignal.timeout(30000),
   });
 
   const data = await response.json();

@@ -42,7 +42,6 @@ import imageRoutes from "./routes/imageRoutes.js";
 import rewardRoutes from "./routes/rewardRoutes.js";
 import couponRoutes from "./routes/couponRoutes.js";
 import adminRoutes from "./routes/adminRoutes.js";
-import { seedCoupons } from "./utils/seedCoupons.js";
 
 // ═══════════════ APP SETUP ═══════════════
 
@@ -57,7 +56,13 @@ app.use(requestLogger);
 // ── Serve Frontend Static Files ──
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
-app.use(express.static(join(__dirname, "..")));
+// Only the pages and their assets are public. Never serve the whole folder:
+// it also contains the Firebase private key and the backend source.
+const PUBLIC_FILES = /^\/([\w-]+\.html|app\.css|api\.js|dialog\.js|favicon\.svg)?$/;
+const serveFrontend = express.static(join(__dirname, ".."));
+app.use((req, res, next) =>
+  PUBLIC_FILES.test(req.path) ? serveFrontend(req, res, next) : next()
+);
 
 // ── Health Check ──
 app.get("/health", (req, res) => {
@@ -116,9 +121,6 @@ app.listen(PORT, () => {
   console.log("     GET  /health                   — Health Check");
   console.log("     CRUD /admin/places              — Admin Tourist Places");
   console.log("═══════════════════════════════════════════════════════════");
-
-  // Seed sample coupons on first run
-  seedCoupons();
 });
 
 export default app;

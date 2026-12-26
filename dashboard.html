@@ -67,6 +67,10 @@
     .chat-input input { flex: 1; border: none; outline: none; padding: 10px; font-size: 14px; background: #f1f5f9; border-radius: 12px; }
     .chat-input button { color: var(--accent); font-size: 20px; margin-left: 12px; }
   </style>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="api.js" defer></script>
 </head>
 
 <body class="font-sans text-gray-800">
@@ -102,6 +106,7 @@
     <a href="rewards.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition">
       <i class="fa-solid fa-gift"></i> Rewards
     </a>
+    <a href="upload-gem.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition"><i class="fa-solid fa-gem"></i> Upload Gem</a>
     
   </aside>
 
@@ -110,6 +115,12 @@
       <h2 class="text-3xl font-black text-gray-800 tracking-tight mb-2">Welcome back, Explorer! 👋</h2>
       <p class="text-gray-500 text-base">Your next adventure is just an AI-itinerary away.</p>
     </header>
+
+    <div class="grid grid-cols-3 gap-3 md:gap-6 mb-8 text-center">
+      <a href="rewards.html" class="glass-card rounded-2xl p-4 md:p-6"><p id="statPoints" class="text-2xl md:text-3xl font-black text-green-400">–</p><p class="text-gray-500 text-xs md:text-sm mt-1">Points</p></a>
+      <a href="saved.html" class="glass-card rounded-2xl p-4 md:p-6"><p id="statTrips" class="text-2xl md:text-3xl font-black text-blue-400">–</p><p class="text-gray-500 text-xs md:text-sm mt-1">Trips planned</p></a>
+      <a href="photo-challenge.html" class="glass-card rounded-2xl p-4 md:p-6"><p id="statChallenges" class="text-2xl md:text-3xl font-black text-amber-400">–</p><p class="text-gray-500 text-xs md:text-sm mt-1">Challenges done</p></a>
+    </div>
 
     <div class="grid grid-cols-1 md:grid-cols-2 gap-8">
         <a href="plantrips.html" class="glass-card p-10 rounded-[32px] border-l-8 border-green-500 flex items-center justify-between group">
@@ -171,11 +182,11 @@
 
         <div class="chat-input">
             <input id="userInput" placeholder="What's the move today?..." autocomplete="off" class="text-slate-800" />
-            <button onclick="sendMessage()"><i class="fa-solid fa-paper-plane"></i></button>
+            <button onclick="sendMessage()" aria-label="Send message"><i class="fa-solid fa-paper-plane"></i></button>
         </div>
     </div>
 
-    <button class="chatbot-btn" onclick="toggleChat()">
+    <button class="chatbot-btn" onclick="toggleChat()" aria-label="Open travel chat">
         <i class="fa-solid fa-comment-dots"></i>
     </button>
   </main>
@@ -183,12 +194,13 @@
 
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
+  import { getFirestore, doc, getDoc, collection, query, where, getCountFromServer } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
 
   const firebaseConfig = {
-    apiKey: "AIzaSyAVmXdDq2mqxRpn10KomHJxzFA7v-aJnEU",
-    authDomain: "hiddentrails-ai.firebaseapp.com",
-    projectId: "hiddentrails-ai",
+    apiKey: "AIzaSyDNqBHFNhpefmlX8JOdd2j4AQLF9oVDCrY",
+    authDomain: "hiddentrails-ai-b5b73.firebaseapp.com",
+    projectId: "hiddentrails-ai-b5b73",
   };
 
   const app = initializeApp(firebaseConfig);
@@ -204,7 +216,25 @@
     if (!user) { window.location.href = "auth.html"; return; }
     currentUserId = user.uid;
     document.querySelector("header h2").textContent = `Welcome back, ${user.email?.split("@")[0] || "Explorer"}! 👋`;
+    loadStats(user);
   });
+
+  async function loadStats(user) {
+    const db = getFirestore(app);
+    try {
+      const [profile, trips] = await Promise.all([
+        getDoc(doc(db, "users", user.uid)),
+        getCountFromServer(query(collection(db, "trips"), where("userId", "==", user.uid))),
+      ]);
+      const data = profile.data() || {};
+      if (data.name) document.querySelector("header h2").textContent = `Welcome back, ${data.name.split(" ")[0]}! 👋`;
+      document.getElementById("statPoints").textContent = data.rewardPoints || 0;
+      document.getElementById("statTrips").textContent = trips.data().count;
+      document.getElementById("statChallenges").textContent = (data.completedChallenges || []).length;
+    } catch (err) {
+      console.warn("Could not load stats:", err);
+    }
+  }
 
   // Logout
   document.getElementById("logoutBtn").addEventListener("click", () => {
@@ -222,7 +252,9 @@
   });
 
   function formatReply(text) {
-    return text.replace(/\n/g, "<br>").replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>");
+    return escapeHtml(text)
+      .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+      .replace(/\*(\S(?:[^*\n]*\S)?)\*/g, "<em>$1</em>");
   }
 
   window.sendMessage = async function () {
@@ -232,7 +264,7 @@
       if (!message) return;
 
       const msgBox = document.getElementById("messages");
-      msgBox.insertAdjacentHTML("beforeend", `<div class="msg-user"><div class="bubble user-bubble">${message}</div></div>`);
+      msgBox.insertAdjacentHTML("beforeend", `<div class="msg-user"><div class="bubble user-bubble">${escapeHtml(message)}</div></div>`);
       input.value = "";
       msgBox.scrollTop = msgBox.scrollHeight;
 
@@ -241,13 +273,13 @@
       msgBox.scrollTop = msgBox.scrollHeight;
 
       // Send sessionId for conversation memory on the backend
-      const res = await fetch("http://localhost:5000/chat", {
+      const res = await apiFetch(auth, "/chat", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ message, sessionId })
       });
 
       const data = await res.json();
+      if (!res.ok) throw new Error(data.error);
       document.getElementById(typingId)?.remove();
       msgBox.insertAdjacentHTML("beforeend", `<div class="msg-ai"><div class="bubble ai-bubble">${formatReply(data.reply || "No response")}</div></div>`);
       msgBox.scrollTop = msgBox.scrollHeight;

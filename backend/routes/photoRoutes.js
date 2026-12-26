@@ -10,14 +10,28 @@ import { Router } from "express";
 import { handleVerifyPhoto } from "../controllers/photoController.js";
 import { db } from "../config/firebase.js";
 
+import { resetDemoChallenge } from "../services/rewardService.js";
+import { requireAuth, requireSelf } from "../middleware/requireAuth.js";
+
 const router = Router();
 
 // Both paths point to the same handler for compatibility
-router.post("/verify-photo", handleVerifyPhoto);
-router.post("/photo/verify", handleVerifyPhoto);
+router.post("/verify-photo", requireAuth, handleVerifyPhoto);
+router.post("/photo/verify", requireAuth, handleVerifyPhoto);
+
+// POST /photo-challenges/reset-demo — make the campus demo challenge playable again
+router.post("/photo-challenges/reset-demo", requireAuth, async (req, res) => {
+  try {
+    const result = await resetDemoChallenge(req.userId, db);
+    res.status(result.success ? 200 : 400).json(result);
+  } catch (err) {
+    console.error("❌ Reset demo error:", err);
+    res.status(500).json({ error: "Failed to reset the demo challenge" });
+  }
+});
 
 // GET /photo-challenges/:userId — fetch user's dynamic challenges from Firestore
-router.get("/photo-challenges/:userId", async (req, res) => {
+router.get("/photo-challenges/:userId", requireAuth, requireSelf, async (req, res) => {
   try {
     const { userId } = req.params;
     const snapshot = await db.collection("photoChallenges")
@@ -27,7 +41,8 @@ router.get("/photo-challenges/:userId", async (req, res) => {
 
     const challenges = [];
     snapshot.forEach(doc => {
-      challenges.push({ id: doc.id, ...doc.data() });
+      // Completion records share this collection but have no name
+      if (doc.data().name) challenges.push({ id: doc.id, ...doc.data() });
     });
 
     res.json({ challenges });
@@ -40,7 +55,7 @@ router.get("/photo-challenges/:userId", async (req, res) => {
         .get();
       const challenges = [];
       snapshot.forEach(doc => {
-        challenges.push({ id: doc.id, ...doc.data() });
+        if (doc.data().name) challenges.push({ id: doc.id, ...doc.data() });
       });
       res.json({ challenges });
     } catch (err2) {
@@ -49,7 +64,7 @@ router.get("/photo-challenges/:userId", async (req, res) => {
   }
 });
 // DELETE /photo-challenges/:userId/:destination — delete all challenges for a user+destination
-router.delete("/photo-challenges/:userId/:destination", async (req, res) => {
+router.delete("/photo-challenges/:userId/:destination", requireAuth, requireSelf, async (req, res) => {
   try {
     const { userId, destination } = req.params;
     const decodedDestination = decodeURIComponent(destination);
