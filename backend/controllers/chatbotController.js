@@ -10,7 +10,8 @@ export async function handleChat(req, res) {
       return res.status(400).json({ error: "Message is required" });
     }
 
-    const session = sessionId || "default";
+    // Tied to the account, so nobody can open another person's chat
+    const session = `${req.userId}:${sessionId || "default"}`;
 
     // ✅ Only AI response (clean)
     const reply = await chat(session, message);
@@ -30,7 +31,7 @@ export async function handleChat(req, res) {
 export async function handleClearChat(req, res) {
   try {
     const { sessionId } = req.body;
-    clearHistory(sessionId || "default");
+    clearHistory(`${req.userId}:${sessionId || "default"}`);
 
     res.json({
       success: true,

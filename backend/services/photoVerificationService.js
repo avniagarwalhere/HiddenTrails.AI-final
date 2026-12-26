@@ -1,7 +1,7 @@
 /**
  * Photo Verification Service
  * ----------------------------
- * Uses Groq LLaMA 4 Scout (multimodal vision model) to verify:
+ * Uses Gemini vision, with a Groq vision model as backup, to verify:
  * 1. Landmark Match — Does the photo show the correct landmark?
  * 2. Liveness — Was the photo taken live (not a screenshot/copy)?
  *
@@ -9,26 +9,91 @@
  *  - Live photo: ONLY passes if the dept building facade is clearly visible.
  *                A person, room, sky, or random scene → rejected (match = false).
  *  - Gallery upload: ONLY passes if the image URL matches one of the
- *                    pre-approved known building photos list sent from frontend.
+ *                    pre-approved building photos in config/constants.js.
  *                    Any other photo → rejected.
  */
 
 import fetch from "node-fetch";
-import https from "https";
 import sharp from "sharp";
 import {
   GROQ_BASE_URL,
   getGroqHeaders,
   LLAMA_VISION_MODEL,
 } from "../config/groq.js";
+import {
+  GEMINI_BASE_URL,
+  GEMINI_API_KEY,
+  GEMINI_VISION_MODEL,
+  getGeminiHeaders,
+} from "../config/gemini.js";
 
-const httpsAgent = new https.Agent({ rejectUnauthorized: false });
 
 async function compressImageBuffer(buffer) {
   return sharp(buffer)
     .resize({ width: 800, withoutEnlargement: true })
     .jpeg({ quality: 80 })
     .toBuffer();
+}
+
+// Smaller copy for the AI: fewer tokens, so more checks fit in the rate limit
+async function shrinkForAI(dataUri) {
+  try {
+    const input = Buffer.from(dataUri.replace(/^data:[^,]*,/, ""), "base64");
+    const small = await sharp(input)
+      .rotate() // apply the phone's EXIF orientation
+      .resize({ width: 640, height: 640, fit: "inside", withoutEnlargement: true })
+      .jpeg({ quality: 80 })
+      .toBuffer();
+    return `data:image/jpeg;base64,${small.toString("base64")}`;
+  } catch (err) {
+    console.warn("⚠️ Could not shrink image, sending original:", err.message);
+    return dataUri;
+  }
+}
+
+/** Thrown when no AI provider could check the photo, so it is not reported as a mismatch. */
+export class VisionUnavailableError extends Error {}
+
+const VISION_PROVIDERS = [
+  {
+    name: "Gemini",
+    enabled: !!GEMINI_API_KEY,
+    url: GEMINI_BASE_URL,
+    headers: getGeminiHeaders,
+    options: { model: GEMINI_VISION_MODEL, reasoning_effort: "low", max_tokens: 1500 },
+  },
+  {
+    name: "Groq",
+    enabled: true,
+    url: GROQ_BASE_URL,
+    headers: getGroqHeaders,
+    options: { model: LLAMA_VISION_MODEL, max_tokens: 250 },
+  },
+];
+
+// Try each provider in order and return the first usable answer
+async function askVisionAI(messages) {
+  for (const provider of VISION_PROVIDERS.filter((p) => p.enabled)) {
+    try {
+      const response = await fetch(provider.url, {
+        method: "POST",
+        headers: provider.headers(),
+        body: JSON.stringify({ ...provider.options, messages, temperature: 0.1 }),
+        signal: AbortSignal.timeout(25000),
+      });
+      const data = await response.json();
+      const text = data?.choices?.[0]?.message?.content;
+      if (response.ok && text) {
+        console.log(`🤖 Photo checked by ${provider.name}`);
+        return text;
+      }
+      const error = Array.isArray(data) ? data[0]?.error : data?.error;
+      console.warn(`⚠️ ${provider.name} vision failed (${response.status}):`, error?.message || "empty reply");
+    } catch (err) {
+      console.warn(`⚠️ ${provider.name} vision failed:`, err.message);
+    }
+  }
+  throw new VisionUnavailableError("The photo checker is busy. Please wait a minute and try again.");
 }
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -50,7 +115,7 @@ async function isDemoKnownBuildingImage(userImageBase64, knownImageUrls = []) {
 
   for (const url of knownImageUrls) {
     try {
-      const res = await fetch(url, { agent: httpsAgent });
+      const res = await fetch(url, { signal: AbortSignal.timeout(15000) });
       if (!res.ok) continue;
       const raw = await res.arrayBuffer();
       const compressed = await compressImageBuffer(Buffer.from(raw));
@@ -116,7 +181,7 @@ export async function verifyPhoto(
   let referenceBase64 = null;
   if (referenceImageUrl && !referenceImageUrl.startsWith("data:")) {
     try {
-      const imgRes = await fetch(referenceImageUrl, { agent: httpsAgent });
+      const imgRes = await fetch(referenceImageUrl, { signal: AbortSignal.timeout(15000) });
       if (imgRes.ok) {
         const rawBuffer = await imgRes.arrayBuffer();
         const compressed = await compressImageBuffer(Buffer.from(rawBuffer));
@@ -152,7 +217,7 @@ with a light-colored (white/cream/beige) facade, multiple floors, rectangular wi
 YOUR ONLY JOB: Does the user's photo clearly show THIS BUILDING (or a very similar campus building facade)?
 
 STRICT REJECTION RULES — score landmarkMatchScore BELOW 20 and match=false if:
-  • The photo shows a PERSON or people (even partially)
+  • A PERSON is the main subject (selfie, portrait or close-up) or hides most of the building
   • The photo shows an INDOOR ROOM, ceiling, floor, desk, furniture
   • The photo shows a BLANK WALL, sky, ground, grass only
   • The photo shows a PHONE SCREEN, screenshot, or another camera
@@ -163,6 +228,7 @@ ACCEPT (score landmarkMatchScore 65+, match=true) ONLY IF:
   • The photo clearly shows the exterior facade of a multi-storey campus/institutional building
   • The building has visible floors, windows, and academic building characteristics
   • It resembles the reference image (light-colored multi-storey building)
+  • People passing by or standing small in the scene are fine when the building is the main subject
 
 Liveness scoring (live demo capture):
   • Score livenessScore 60+ if the photo has natural camera artifacts (slight grain, imperfect framing, ambient lighting)
@@ -172,7 +238,7 @@ Respond ONLY in this exact JSON format:
 {"match": true/false, "liveness": true/false, "landmarkMatchScore": 0-100, "livenessScore": 0-100, "confidence": 0-100, "reason": "one sentence describing what you see"}`;
 
     userPrompt = `Reference image (first): the Banasthali Vidyapeeth dept building exterior.
-User live capture (second): does it show the BUILDING EXTERIOR? Reject if it shows a person, room, wall, sky, or anything that is not clearly a multi-storey academic building facade.`;
+User live capture (second): does it show the BUILDING EXTERIOR? Reject if the main subject is a person, room, wall, sky, or anything that is not clearly a multi-storey academic building facade.`;
 
   } else {
     // ── REGULAR challenges ────────────────────────────────────────────────────
@@ -204,32 +270,22 @@ Respond ONLY in this exact JSON format:
     userPrompt = `Reference image (first): shows ${landmarkName}. User submission (second): is this the same landmark, and is it a personally taken photo or downloaded from internet?`;
   }
 
-  // ── Call Groq Vision API ──────────────────────────────────────────────────
-  const response = await fetch(GROQ_BASE_URL, {
-    method: "POST",
-    headers: getGroqHeaders(),
-    body: JSON.stringify({
-      model: LLAMA_VISION_MODEL,
-      messages: [
-        { role: "system", content: systemPrompt },
-        {
-          role: "user",
-          content: [
-            { type: "text", text: userPrompt },
-            { type: "image_url", image_url: { url: referenceBase64 } },
-            { type: "image_url", image_url: { url: userImageBase64 } },
-          ],
-        },
+  // ── Call the vision AI ────────────────────────────────────────────────────
+  const [referenceSmall, userSmall] = await Promise.all([
+    shrinkForAI(referenceBase64),
+    shrinkForAI(userImageBase64),
+  ]);
+  const aiText = await askVisionAI([
+    { role: "system", content: systemPrompt },
+    {
+      role: "user",
+      content: [
+        { type: "text", text: userPrompt },
+        { type: "image_url", image_url: { url: referenceSmall } },
+        { type: "image_url", image_url: { url: userSmall } },
       ],
-      max_tokens: 250,
-      temperature: 0.1,
-    }),
-  });
-
-  const data = await response.json();
-  if (data.error) console.error("❌ Groq API error:", JSON.stringify(data.error));
-
-  const aiText = data.choices?.[0]?.message?.content || "";
+    },
+  ]);
   console.log(`📝 Vision AI response [demo=${demoMode}]:`, aiText);
 
   return parseVerificationResponse(aiText);

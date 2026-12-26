@@ -20,16 +20,10 @@ import { db } from "../config/firebase.js";
 
 export async function handleGetCoupons(req, res) {
   try {
-    const { userId } = req.query;
-
-    // If userId is provided, return their redeemed coupons
-    if (userId) {
-      const userCoupons = await getUserCoupons(userId, db);
-      return res.json({ coupons: userCoupons });
-    }
-
-    // Otherwise return all available coupons
-    const coupons = await getAvailableCoupons(db);
+    // ?mine=1 returns the coupons this user has redeemed
+    const coupons = req.query.mine
+      ? await getUserCoupons(req.userId, db)
+      : getAvailableCoupons();
     res.json({ coupons });
   } catch (error) {
     console.error("❌ Get coupons error:", error);
@@ -52,17 +46,13 @@ export async function handleGetCoupons(req, res) {
 
 export async function handleRedeemCoupon(req, res) {
   try {
-    const { userId, couponCode } = req.body;
-
-    if (!userId) {
-      return res.status(400).json({ error: "User ID is required" });
-    }
+    const { couponCode } = req.body;
 
     if (!couponCode) {
       return res.status(400).json({ error: "Coupon code is required" });
     }
 
-    const result = await redeemCoupon(userId, couponCode, db);
+    const result = await redeemCoupon(req.userId, couponCode, db);
 
     if (result.success) {
       res.json(result);

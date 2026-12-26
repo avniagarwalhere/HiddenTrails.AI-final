@@ -11,9 +11,11 @@ import {
   handleRegenerateItinerary,
 } from "../controllers/itineraryController.js";
 
+import { requireAuth } from "../middleware/requireAuth.js";
+
 const router = Router();
 
-router.post("/generate-itinerary", handleGenerateItinerary);
-router.post("/regenerate-itinerary", handleRegenerateItinerary);
+router.post("/generate-itinerary", requireAuth, handleGenerateItinerary);
+router.post("/regenerate-itinerary", requireAuth, handleRegenerateItinerary);
 
 export default router;

@@ -5,6 +5,9 @@
   <title>Login | HiddenTrails.AI</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.0.0/css/all.min.css" rel="stylesheet">
+  <script src="dialog.js" defer></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
 </head>
 
 <body class="m-0 p-0 font-sans flex items-center justify-center min-h-screen relative">
@@ -35,7 +38,7 @@
     </div>
 
     <div class="relative mb-6">
-      <label class="block text-xs font-bold text-gray-600 uppercase tracking-widest mb-2 ml-1">Username</label>
+      <label class="block text-xs font-bold text-gray-600 uppercase tracking-widest mb-2 ml-1">Email or Gmail username</label>
       <div class="relative">
         <span class="absolute inset-y-0 left-0 flex items-center pl-3 text-gray-400">
           <i class="fa-solid fa-user text-sm"></i>
@@ -45,7 +48,7 @@
           type="text"
           placeholder="username"
           class="w-full bg-white border border-gray-300 p-3 pl-10 pr-24 rounded-xl text-gray-800 placeholder-gray-400 focus:ring-2 focus:ring-green-400 outline-none transition"/>
-        <span class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-medium border-l border-gray-300 pl-2">@gmail.com</span>
+        <span id="gmailSuffix" class="absolute right-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs font-medium border-l border-gray-300 pl-2">@gmail.com</span>
       </div>
     </div>
 
@@ -77,9 +80,9 @@
       id="loginBtn"
       class="w-full bg-green-600 text-white py-3.5 rounded-xl font-bold text-lg hover:bg-green-700 shadow-lg shadow-green-900/20 transform transition active:scale-95">Login</button>
 
-    <p class="text-center text-gray-200 mt-8 text-sm">
+    <p class="text-center text-gray-500 mt-8 text-sm">
       Don’t have an account?
-      <a href="signup.html" class="text-green-400 font-bold hover:text-green-300 transition underline-offset-4 hover:underline">
+      <a href="signup.html" class="text-green-600 font-bold hover:text-green-700 transition underline-offset-4 hover:underline">
         Create Account</a>
     </p>
 
@@ -96,12 +99,12 @@
     } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
 
     const firebaseConfig = {
-      apiKey: "AIzaSyAVmXdDq2mqxRpn10KomHJxzFA7v-aJnEU",
-      authDomain: "hiddentrails-ai.firebaseapp.com",
-      projectId: "hiddentrails-ai",
-      storageBucket: "hiddentrails-ai.firebasestorage.app",
-      messagingSenderId: "739490816318",
-      appId: "1:739490816318:web:3d1adc77b25cf1dfb70c6f"
+      apiKey: "AIzaSyDNqBHFNhpefmlX8JOdd2j4AQLF9oVDCrY",
+      authDomain: "hiddentrails-ai-b5b73.firebaseapp.com",
+      projectId: "hiddentrails-ai-b5b73",
+      storageBucket: "hiddentrails-ai-b5b73.firebasestorage.app",
+      messagingSenderId: "229163463421",
+      appId: "1:229163463421:web:8c6555a4ba4fa57ca80494"
     };
 
     const app = initializeApp(firebaseConfig);
@@ -121,6 +124,16 @@
       if (!value.includes("@")) { return value + "@gmail.com"; }
       return value;
     }
+
+    // Hide the @gmail.com hint once a full email is typed
+    const emailInput = document.getElementById("email");
+    const updateSuffix = () => { document.getElementById("gmailSuffix").hidden = emailInput.value.includes("@"); };
+    emailInput.addEventListener("input", updateSuffix);
+    emailInput.addEventListener("change", updateSuffix);
+
+    // Enter submits the form
+    [emailInput, passwordInput].forEach((input) =>
+      input.addEventListener("keydown", (e) => { if (e.key === "Enter") document.getElementById("loginBtn").click(); }));
 
     // LOGIN LOGIC
     document.getElementById("loginBtn").addEventListener("click", () => {
@@ -144,7 +157,7 @@
     });
 
     // FORGOT PASSWORD
-document.getElementById("forgotPassword").addEventListener("click", (e) => {
+document.getElementById("forgotPassword").addEventListener("click", async (e) => {
   e.preventDefault();
 
   let email = document.getElementById("email").value.trim();
@@ -156,7 +169,7 @@ document.getElementById("forgotPassword").addEventListener("click", (e) => {
 
   email = getFullEmail(email);
 
-  const confirmReset = confirm(
+  const confirmReset = await showConfirm(
     "We will send a password reset link to your email.\nDo you want to continue?"
   );
 

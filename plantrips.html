@@ -58,6 +58,11 @@
       box-shadow: 0 10px 20px rgba(16, 185, 129, 0.4);
     }
   </style>
+  <script src="dialog.js" defer></script>
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="app.css">
+  <script src="api.js" defer></script>
 </head>
 
 <body class="font-sans text-gray-800">
@@ -93,6 +98,7 @@
     <a href="rewards.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition">
       <i class="fa-solid fa-gift"></i> Rewards
     </a>
+    <a href="upload-gem.html" class="flex items-center gap-3 p-4 text-gray-600 hover:bg-gray-100 rounded-2xl transition"><i class="fa-solid fa-gem"></i> Upload Gem</a>
   </aside>
 
   <main class="flex-1 p-12 overflow-y-auto flex justify-center items-start">
@@ -148,22 +154,18 @@
 <script type="module">
   import { initializeApp } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-app.js";
   import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-auth.js";
-  import { getFirestore, collection, addDoc } from "https://www.gstatic.com/firebasejs/12.7.0/firebase-firestore.js";
 
   const firebaseConfig = {
-    apiKey: "AIzaSyAVmXdDq2mqxRpn10KomHJxzFA7v-aJnEU",
-    authDomain: "hiddentrails-ai.firebaseapp.com",
-    projectId: "hiddentrails-ai",
+    apiKey: "AIzaSyDNqBHFNhpefmlX8JOdd2j4AQLF9oVDCrY",
+    authDomain: "hiddentrails-ai-b5b73.firebaseapp.com",
+    projectId: "hiddentrails-ai-b5b73",
   };
 
   const app = initializeApp(firebaseConfig);
   const auth = getAuth(app);
-  const db = getFirestore(app);
 
-  let currentUserId = null;
   onAuthStateChanged(auth, (user) => {
     if (!user) { window.location.href = "auth.html"; return; }
-    currentUserId = user.uid;
   });
 
   // Logout
@@ -229,20 +231,18 @@ document.getElementById("arrivalDate").addEventListener("change", () => {
     btn.innerHTML = `Generating... <i class="fa-solid fa-spinner fa-spin ml-2"></i>`;
 
     try {
-      // Send userId so backend saves the trip to Firestore for us
-      const response = await fetch("http://localhost:5000/generate-itinerary", {
+      // The backend saves the trip to Firestore for the logged-in user
+      const response = await apiFetch(auth, "/generate-itinerary", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           destination, days, preference, budget,
-          userId: currentUserId,
           arrivalDate, returnDate
         })
       });
 
       if (!response.ok) {
         const errData = await response.json();
-        alert("Backend error: " + errData.error);
+        alert(errData.error || "Something went wrong. Please try again.");
         return;
       }
 
@@ -253,26 +253,7 @@ document.getElementById("arrivalDate").addEventListener("change", () => {
         return;
       }
 
-      // If backend saved the trip and returned a tripId, use it directly
-      let tripId = data.tripId;
-
-      // Fallback: save from frontend if backend didn't save (no userId case)
-      if (!tripId) {
-        const docRef = await addDoc(collection(db, "trips"), {
-          destination,
-          daysCount: days,
-          budget,
-          preference,
-          arrivalDate,
-          returnDate,
-          total_estimated_cost: data.total_estimated_cost,
-          days: data.days,
-          createdAt: new Date()
-        });
-        tripId = docRef.id;
-      }
-
-      window.location.href = `itinerary.html?id=${tripId}`;
+      window.location.href = `itinerary.html?id=${data.tripId}`;
 
     } catch (err) {
       console.error(err);

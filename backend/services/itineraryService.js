@@ -101,6 +101,7 @@ const response = await fetch(GROQ_BASE_URL, {
   headers: getGroqHeaders(),
   body: JSON.stringify({
     model: LLAMA_TEXT_MODEL,
+    reasoning_effort: "low",
     messages: [
       {
         role: "system",
@@ -112,6 +113,7 @@ const response = await fetch(GROQ_BASE_URL, {
     max_tokens: ITINERARY.MAX_TOKENS,
     temperature: ITINERARY.TEMPERATURE,
   }),
+  signal: AbortSignal.timeout(60000),
 });
 
 console.log("Groq HTTP status:", response.status);
@@ -131,6 +133,13 @@ const rawText =
 
   // Attempt to parse JSON from AI response
   return parseItineraryResponse(rawText, numDays, destination, budget);
+}
+
+/** Sum of the ₹ amounts mentioned in one day's text. */
+function sumPrices(day) {
+  const text = `${day.morning || ""} ${day.afternoon || ""} ${day.evening || ""}`;
+  return (text.match(/₹\s*[\d,]+/g) || [])
+    .reduce((sum, amount) => sum + (parseInt(amount.replace(/[^\d]/g, "")) || 0), 0);
 }
 
 /**
@@ -154,9 +163,10 @@ function parseItineraryResponse(rawText, numDays, destination, budget) {
   // Ensure estimated costs do not exceed budget
   const maxPerDay = Math.round(budget / numDays);
 
+  // Use the ₹ amounts written in the plan, so every page shows the same total
   parsed.days = parsed.days.map(day => ({
     ...day,
-    estimated_cost: Math.min(day.estimated_cost || maxPerDay, maxPerDay)
+    estimated_cost: sumPrices(day) || Math.min(day.estimated_cost || maxPerDay, maxPerDay)
   }));
 
   parsed.total_estimated_cost = parsed.days.reduce(
@@ -222,12 +232,11 @@ export async function saveItineraryToFirestore(userId, tripMeta, itinerary, db) 
  * @param {admin.firestore.Firestore} db
  * @returns {Promise<{ days: Array, total_estimated_cost: number }>}
  */
-export async function regenerateItinerary(tripId, db) {
+export async function regenerateItinerary(tripId, userId, db) {
   const tripDoc = await db.collection("trips").doc(tripId).get();
 
-  if (!tripDoc.exists) {
-    throw new Error(`Trip not found: ${tripId}`);
-  }
+  // Same answer for a missing trip and someone else's trip
+  if (tripDoc.data()?.userId !== userId) return null;
 
   const trip = tripDoc.data();
 

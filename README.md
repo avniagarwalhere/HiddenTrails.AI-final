@@ -53,7 +53,7 @@ HiddenTrails.AI/
 ├── photo-challenge.html    ← GPS + photo verification
 ├── rewards.html            ← Rewards & leveling
 ├── saved.html              ← Saved trips
-├── my-trips.html           ← Past trips
+├── my-trips.html           ← Redirects to saved.html
 ├── upload-gem.html         ← Upload hidden gems
 ├── signup.html             ← Sign-up page
 ├── admin.html              ← Admin panel
@@ -246,26 +246,31 @@ STEP 7 — USE THE APPLICATION
 7. KEY API ENDPOINTS
 -------------------------------------------------------------------
 
+  All endpoints except /health, /get-destination-image and /admin need
+  the header  Authorization: Bearer <Firebase ID token>.
+  The user is always taken from that token.
+
   GET  /health                  → Server health check
   POST /generate-itinerary      → Generate AI travel itinerary
                                   Body: { destination, days,
-                                          interests, userId }
+                                          preference, budget,
+                                          arrivalDate, returnDate }
   POST /chat                    → AI travel chatbot
                                   Body: { message, sessionId }
   POST /chat/clear              → Clear chatbot session memory
                                   Body: { sessionId }
   POST /verify-photo            → Verify photo challenge
-                                  Body: { image (base64),
-                                          gpsData, challengeId,
-                                          userId }
+                                  Body: { userImageBase64,
+                                          challengeId, latitude,
+                                          longitude }
   GET  /get-destination-image   → Fetch destination image
                                   Query: ?destination=Paris
   GET  /rewards/:userId         → Get user rewards and level
   POST /rewards/claim-trip      → Claim trip reward
-                                  Body: { userId, tripData }
+                                  Body: { gpsPoints, visitedPOIs }
   GET  /coupons                 → List available coupons
   POST /coupon/redeem           → Redeem a coupon
-                                  Body: { userId, couponId }
+                                  Body: { couponCode }
   GET  /admin/places            → List places (needs ADMIN_KEY)
   POST /admin/places            → Add a new place
 
@@ -283,7 +288,7 @@ STEP 7 — USE THE APPLICATION
 Points are earned per trip: formula is 50 × log(distance in km).
 Daily cap: 1 trip reward / 200 points per day.
 Monthly cap: 1000 points.
-Coupons can be redeemed once you reach 500+ points.
+Coupons are bought with points; each one shows the points it unlocks at.
 
 
 

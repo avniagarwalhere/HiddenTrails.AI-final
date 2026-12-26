@@ -8,10 +8,12 @@
 import { Router } from "express";
 import { handleChat, handleClearChat } from "../controllers/chatbotController.js";
 
+import { requireAuth } from "../middleware/requireAuth.js";
+
 const router = Router();
 
-router.post("/chat", handleChat);
-router.post("/chatbot", handleChat);
-router.post("/chat/clear", handleClearChat);
+router.post("/chat", requireAuth, handleChat);
+router.post("/chatbot", requireAuth, handleChat);
+router.post("/chat/clear", requireAuth, handleClearChat);
 
 export default router;
