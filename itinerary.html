@@ -363,7 +363,7 @@ async function getDestinationImage(query) {
   const fallback = "https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=800&q=80";
   try {
     const res = await fetch(
-      `http://localhost:5000/get-destination-image?query=${encodeURIComponent(query)}`
+      `${API_BASE}/get-destination-image?query=${encodeURIComponent(query)}`
     );
     if (!res.ok) throw new Error("Image API failed");
     const data = await res.json();

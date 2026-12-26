@@ -17,10 +17,14 @@ import { dirname, join } from "path";
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
 
-const serviceAccountPath = join(__dirname, "serviceAccountKey.json");
+// On this computer the key sits next to this file. Render keeps secret files in /etc/secrets.
+const serviceAccountPath = [
+  join(__dirname, "serviceAccountKey.json"),
+  "/etc/secrets/serviceAccountKey.json",
+].find(existsSync);
 
 // Validate that the service account key exists before initializing
-if (!existsSync(serviceAccountPath)) {
+if (!serviceAccountPath) {
   console.error(
     "❌ FATAL: serviceAccountKey.json not found in /backend/config/"
   );

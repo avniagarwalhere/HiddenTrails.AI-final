@@ -302,7 +302,7 @@
             const needImages=dynamic.filter(c=>c._needsImage);
             if(needImages.length>0){
               const results=await Promise.all(needImages.map(ch=>
-                fetch(`http://localhost:5000/get-destination-image?query=${encodeURIComponent(ch._query)}`)
+                fetch(`${API_BASE}/get-destination-image?query=${encodeURIComponent(ch._query)}`)
                   .then(r=>r.ok?r.json():{image:null})
                   .then(d=>({id:ch.id,image:d.image}))
                   .catch(()=>({id:ch.id,image:null}))
