@@ -19,9 +19,15 @@ import { findPlaceByQuery } from "../controllers/adminController.js";
 const FALLBACK_IMAGE =
   "https://images.unsplash.com/photo-1469474968028-56623f02e42e?w=800&h=400&fit=crop";
 
+// Wikimedia requires a descriptive User-Agent header; without it requests get 429 rate-limited.
+const WIKI_HEADERS = {
+  "User-Agent": "HiddenTrailsAI/1.0 (https://github.com/avniagarwalhere/HiddenTrails.AI-final)",
+  Accept: "application/json",
+};
+
 // Common fluff words to strip from queries for better Wikipedia matches
 const STRIP_WORDS =
-  /\b(travel|photography|day|morning|afternoon|evening|vibes|trip|explore|visit|arrival|departure|and|the|in|at|of|to|a|an|with|for|from|bustling|beautiful|famous|iconic|historic|nearby|local|popular|ancient|renowned|magnificent|stunning|traditional|old|new|great)\b/gi;
+  /\b(travel|photography|photo|photos|image|landmark|landmarks|destination|sightseeing|day|morning|afternoon|evening|vibes|trip|explore|visit|arrival|departure|and|the|in|at|of|to|a|an|with|for|from|bustling|beautiful|famous|iconic|historic|nearby|local|popular|ancient|renowned|magnificent|stunning|traditional|old|new|great)\b/gi;
 
 // Keywords that indicate the Wikipedia article is about a PERSON, FILM, or other irrelevant topic
 const BAD_TITLE_KEYWORDS = [
@@ -35,17 +41,19 @@ const BAD_TITLE_KEYWORDS = [
 // Patterns in Wikipedia descriptions that indicate non-place articles
 // Patterns in Wikipedia descriptions that CONFIRM it's a place article (accept)
 const GOOD_PLACE_KEYWORDS = [
+  "capital", "metropolis", "municipality", "suburb", "hill station",
   "village", "town", "city", "temple", "mosque", "church", "fort",
   "palace", "monument", "lake", "river", "waterfall", "beach", "cave",
-  "hill", "mountain", "valley", "pass", "garden", "park",
-  "island", "dam", "bridge", "gate", "tower", "tomb",
+  "hill", "mountain", "valley", "pass", "garden", "park", "sanctuary",
+  "island", "dam", "bridge", "gate", "tower", "tomb", "observatory",
   "mausoleum", "shrine", "museum", "district", "state", "region",
   "province", "heritage", "ruins", "archaeological", "historical",
   "geographic", "located in", "situated in", "tourist", "attraction",
   "landmark", "pilgrimage", "springs", "glacier", "plateau", "gorge",
   "canyon", "desert", "forest", "mangrove", "estuary", "harbour",
   "harbor", "port", "bazaar", "market", "chowk", "mahal", "haveli",
-  "gurudwara", "dargah", "stupa", "vihara", "ashram", "ghats", "ghat"
+  "gurudwara", "dargah", "stupa", "vihara", "ashram", "ghats", "ghat",
+  "stepwell", "baori", "monastery", "citadel", "kila", "qila"
 ];
 
 // Patterns in descriptions that indicate NON-place articles (reject)
@@ -73,28 +81,22 @@ const BAD_DESCRIPTION_KEYWORDS = [
   "biological", "species", "genus", "family", "taxonomy"
 ];
 
-// Image filename patterns that suggest irrelevant images (portraits, logos, etc.)
+// Image filename patterns that suggest irrelevant images (portraits, logos, maps, etc.)
 const BAD_IMAGE_PATTERNS = [
   /portrait/i, /headshot/i, /selfie/i, /face/i,
-  /logo/i, /icon/i, /symbol/i, /flag.*of/i,
+  /logo/i, /icon/i, /symbol/i, /flag.*of/i, /coat_of_arms/i, /emblem/i,
+  /locator/i, /_map\b/i, /map_of/i,
   /poster/i, /cover.*art/i, /album.*cover/i,
   /screenshot/i, /still.*from/i,
-  /svg$/i, /\.gif$/i,
-  /cropped/i, /screening/i, /premiere/i, /award/i,
-  /at_the/i, /at_a/i, /during/i,
+  /\.svg/i, /\.gif$/i,
+  /screening/i, /premiere/i, /award/i,
   /Games\d/i, /championship/i, /olympics/i,
-  // Animal/wildlife images
-  /deer/i, /tiger/i, /elephant/i, /leopard/i, /lion/i,
-  /monkey/i, /bird/i, /snake/i, /crocodile/i, /bear/i,
-  /wildlife/i, /animal/i, /fauna/i, /zoo.*animal/i,
-  /chital/i, /spotted_deer/i, /nilgai/i, /sambar/i,
-  // Generic landscape/mountain images (wrong for city landmarks)
-  /mountain/i, /himalayas/i, /panorama/i,
 ];
 
 
 // In-memory cache: { query -> { url, timestamp } }
 const imageCache = new Map();
+const inFlight = new Map();
 const CACHE_TTL_MS = 60 * 60 * 1000; // 1 hour
 
 /**
@@ -117,14 +119,27 @@ export function clearImageCache() {
  * @returns {Promise<string|null>} Image URL or null
  */
 export async function getDestinationImage(query) {
-  // Check cache first
+  // Check cache first (only positive results are cached)
   const cacheKey = query.toLowerCase().trim();
   const cached = imageCache.get(cacheKey);
-  if (cached && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
+  if (cached && cached.url && (Date.now() - cached.timestamp < CACHE_TTL_MS)) {
     console.log("⚡ Cache hit for:", query);
     return cached.url;
   }
 
+  // Deduplicate simultaneous requests for the exact same query
+  if (inFlight.has(cacheKey)) {
+    return inFlight.get(cacheKey);
+  }
+
+  const job = resolveDestinationImage(query, cacheKey).finally(() => {
+    inFlight.delete(cacheKey);
+  });
+  inFlight.set(cacheKey, job);
+  return job;
+}
+
+async function resolveDestinationImage(query, cacheKey) {
   try {
     // ══════ DATABASE-FIRST LOOKUP ══════
     // Check admin-curated touristPlaces collection before hitting Wikipedia
@@ -141,32 +156,29 @@ export async function getDestinationImage(query) {
       return dbPlace.imageUrl;
     }
 
-    // ══════ WIKIPEDIA FALLBACK ══════
+    // ══════ WIKIPEDIA LOOKUP (single-call API to avoid rate limits) ══════
     const searchTerms = buildSearchStrategies(query);
     console.log("🖼️ Wikipedia image search strategies:", searchTerms);
 
     for (const term of searchTerms) {
       if (!term || term.length < 2) continue;
 
-      // Strategy A: Try the Wikipedia page summary API (gives a nice thumbnail)
-      const image = await fetchWikipediaSummaryImage(term);
+      const image = await fetchWikipediaGeneratorImage(term);
       if (image) {
         imageCache.set(cacheKey, { url: image, timestamp: Date.now(), source: "wikipedia" });
         return image;
       }
-
-      // Strategy B: Try Wikipedia image search API
-      const image2 = await fetchWikipediaImageSearch(term);
-      if (image2) {
-        imageCache.set(cacheKey, { url: image2, timestamp: Date.now(), source: "wikipedia" });
-        return image2;
-      }
     }
-    // Wikipedia found nothing — try Unsplash as final fallback
-    const unsplashUrl = await fetchUnsplashFallback(query);
-    console.log(`🌅 Using Unsplash fallback for "${query}"`);
-    imageCache.set(cacheKey, { url: unsplashUrl, timestamp: Date.now(), source: "unsplash" });
-    return unsplashUrl;
+
+    // Wikipedia article search found nothing — try Wikimedia Commons file search
+    const commonsUrl = await fetchWikimediaCommonsFallback(query);
+    if (commonsUrl) {
+      imageCache.set(cacheKey, { url: commonsUrl, timestamp: Date.now(), source: "wikimedia" });
+      return commonsUrl;
+    }
+
+    // Do NOT cache null: transient rate limits or network hiccups should retry next time
+    return null;
   } catch (error) {
     console.error("Image fetch error:", error.message);
     return null;
@@ -274,16 +286,12 @@ function isRelevantImage(imageUrl) {
   }
 
   // Must be a proper image format
-  if (!lowerUrl.match(/\.(jpg|jpeg|png|webp)/i) && !lowerUrl.includes("upload.wikimedia.org")) {
+  if (
+    !lowerUrl.match(/\.(jpg|jpeg|png|webp)(\?|$)/i) &&
+    !lowerUrl.includes("upload.wikimedia.org") &&
+    !lowerUrl.includes("thumb.wikimedia.org")
+  ) {
     return false;
-  }
-  // Reject obvious generic landscape URLs from Wikipedia
-  const genericPatterns = [/landscape/i, /panorama/i, /mountain/i, /himalayas/i, /sunset/i, /nature.*india/i];
-  for (const p of genericPatterns) {
-    if (p.test(lowerUrl)) {
-      console.log(`   ❌ Skipping generic landscape image`);
-      return false;
-    }
   }
 
   return true;
@@ -322,120 +330,71 @@ function isTitleRelevant(title, searchQuery) {
 }
 
 /**
- * Fetch the main image from a Wikipedia page summary.
- * Uses the REST API: https://en.wikipedia.org/api/rest_v1/page/summary/{title}
- *
- * Enhanced with strict validation: checks article type and image relevance.
+ * Fetch a matching place image in ONE Wikipedia Action API request using
+ * generator=search + prop=pageimages|description.
+ * Avoids hitting Wikimedia's REST API rate limits (429) when many cards load at once.
  */
-async function fetchWikipediaSummaryImage(searchTerm) {
+async function fetchWikipediaGeneratorImage(searchTerm) {
   try {
-    // Step 1: Search Wikipedia for matching article titles
-    const searchUrl = `https://en.wikipedia.org/w/api.php?action=opensearch&search=${encodeURIComponent(searchTerm)}&limit=5&format=json`;
-    const searchRes = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
-    if (!searchRes.ok) return null;
+    const url =
+      `https://en.wikipedia.org/w/api.php?action=query` +
+      `&generator=search&gsrsearch=${encodeURIComponent(searchTerm)}&gsrlimit=6` +
+      `&prop=pageimages|description&piprop=thumbnail&pithumbsize=800&redirects=1&format=json`;
 
-    const searchData = await searchRes.json();
-    const titles = searchData[1];
-    if (!titles || titles.length === 0) return null;
+    const res = await fetch(url, {
+      headers: WIKI_HEADERS,
+      signal: AbortSignal.timeout(10000),
+    });
+    if (!res.ok) {
+      console.warn(`⚠️ Wikipedia API returned ${res.status} for "${searchTerm}"`);
+      return null;
+    }
 
-    // Step 2: Check each title's page summary — validate it's a PLACE article with a good image
-    for (const title of titles) {
-      const summaryUrl = `https://en.wikipedia.org/api/rest_v1/page/summary/${encodeURIComponent(title)}`;
-      const summaryRes = await fetch(summaryUrl, { signal: AbortSignal.timeout(8000) });
-      if (!summaryRes.ok) continue;
+    const data = await res.json();
+    const pagesObj = data.query?.pages;
+    if (!pagesObj) return null;
 
-      const summaryData = await summaryRes.json();
+    const queryWords = searchTerm
+      .toLowerCase()
+      .split(/\s+/)
+      .filter((w) => w.length > 2);
 
-      // ---- Validation: Is title relevant to what we searched? ----
-      if (!isTitleRelevant(title, searchTerm)) {
-        continue;
-      }
+    // Score candidates: prefer titles matching more query words (e.g. "Amer Fort" over "Amber, India")
+    const candidates = Object.values(pagesObj)
+      .filter((p) => p.thumbnail?.source)
+      .map((p) => {
+        const titleLower = (p.title || "").toLowerCase();
+        const wordMatches = queryWords.filter((w) => titleLower.includes(w)).length;
+        const exactBonus = titleLower === searchTerm.toLowerCase() ? 10 : 0;
+        const rankBonus = Math.max(0, 6 - (p.index || 6)) * 0.5;
+        return { page: p, score: exactBonus + wordMatches * 3 + rankBonus };
+      })
+      .sort((a, b) => b.score - a.score);
 
-      // ---- Validation: Is this article about a place? ----
-      const description = summaryData.description || "";
-      const extract = summaryData.extract || "";
-      if (!isPlaceArticle(title, description, extract)) {
-        continue; // Skip non-place articles
-      }
+    for (const { page } of candidates) {
+      const title = page.title || "";
+      const description = page.description || "";
+      const imageUrl = page.thumbnail?.source;
 
-      // ---- Get the image URL ----
-      const imageUrl =
-        summaryData.originalimage?.source || summaryData.thumbnail?.source;
+      if (!isTitleRelevant(title, searchTerm)) continue;
+      if (!isPlaceArticle(title, description, description)) continue;
+      if (!isRelevantImage(imageUrl)) continue;
 
-      if (!imageUrl) continue;
-
-      // ---- Validation: Is this a relevant place image? ----
-      if (!isRelevantImage(imageUrl)) {
-        continue; // Skip bad images
-      }
-
-      console.log("✅ Wikipedia image found for:", searchTerm, "→", title);
+      console.log(`✅ Wikipedia image found for: ${searchTerm} → ${title}`);
       return imageUrl;
     }
 
     return null;
   } catch (err) {
-    console.warn("Wikipedia summary fetch error:", err.message);
+    console.warn("Wikipedia generator fetch error:", err.message);
     return null;
   }
 }
 
 /**
- * Fallback: search for images using the Wikipedia image query API.
- * Uses action=query with prop=pageimages.
- * Also validates the page type before accepting the image.
+ * Fallback: search Wikimedia Commons directly for a real landmark photo.
  */
-async function fetchWikipediaImageSearch(searchTerm) {
-  try {
-    // Use search instead of exact title match for better results
-    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(searchTerm + " tourist landmark")}&srlimit=5&format=json`;
-    const searchRes = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
-    if (!searchRes.ok) return null;
-
-    const searchData = await searchRes.json();
-    const results = searchData.query?.search;
-    if (!results || results.length === 0) return null;
-
-    for (const result of results) {
-      const title = result.title;
-      const snippet = result.snippet || "";
-
-      // Quick check: skip if title isn't relevant to search
-      if (!isTitleRelevant(title, searchTerm)) continue;
-
-      // Quick check: skip if snippet indicates person/film
-      if (!isPlaceArticle(title, snippet, snippet)) continue;
-
-      // Fetch the page image
-      const imgUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=${encodeURIComponent(title)}&prop=pageimages&format=json&pithumbsize=800&redirects=1`;
-      const imgRes = await fetch(imgUrl, { signal: AbortSignal.timeout(8000) });
-      if (!imgRes.ok) continue;
-
-      const imgData = await imgRes.json();
-      const pages = imgData.query?.pages;
-      if (!pages) continue;
-
-      for (const pageId of Object.keys(pages)) {
-        if (pageId === "-1") continue;
-        const thumb = pages[pageId]?.thumbnail?.source;
-        if (thumb && isRelevantImage(thumb)) {
-          console.log("✅ Wikipedia image (search API) found for:", searchTerm, "→", title);
-          return thumb;
-        }
-      }
-    }
-
-    return null;
-  } catch (err) {
-    console.warn("Wikipedia image query error:", err.message);
-    return null;
-  }
-}
-/**
- * Fetch a landmark image from Unsplash (free, no API key needed for source URL).
- * Used as final fallback when Wikipedia returns nothing.
- */
-async function fetchUnsplashFallback(query) {
+async function fetchWikimediaCommonsFallback(query) {
   const cleaned = query
     .replace(STRIP_WORDS, "")
     .replace(/\s+/g, " ")
@@ -445,27 +404,25 @@ async function fetchUnsplashFallback(query) {
     .join(" ");
 
   try {
-    // Search Wikimedia Commons for a real image file
-    const searchUrl = `https://en.wikipedia.org/w/api.php?action=query&list=search&srsearch=${encodeURIComponent(cleaned + " india")}&srnamespace=6&srlimit=3&format=json`;
-    const res = await fetch(searchUrl, { signal: AbortSignal.timeout(8000) });
+    const url =
+      `https://commons.wikimedia.org/w/api.php?action=query` +
+      `&generator=search&gsrsearch=${encodeURIComponent(cleaned + " India")}` +
+      `&gsrnamespace=6&gsrlimit=5&prop=imageinfo&iiprop=url&iiurlwidth=800&format=json`;
+    const res = await fetch(url, {
+      headers: WIKI_HEADERS,
+      signal: AbortSignal.timeout(10000),
+    });
     if (res.ok) {
       const data = await res.json();
-      const results = data.query?.search;
-      if (results && results.length > 0) {
-        const fileName = results[0].title.replace("File:", "");
-        const fileUrl = `https://en.wikipedia.org/w/api.php?action=query&titles=File:${encodeURIComponent(fileName)}&prop=imageinfo&iiprop=url&format=json`;
-        const fileRes = await fetch(fileUrl, { signal: AbortSignal.timeout(8000) });
-        if (fileRes.ok) {
-          const fileData = await fileRes.json();
-          const pages = fileData.query?.pages;
-          if (pages) {
-            const page = Object.values(pages)[0];
-            const imgUrl = page?.imageinfo?.[0]?.url;
-            if (imgUrl && isRelevantImage(imgUrl)) {
-              console.log(`🌅 Wikimedia Commons fallback found for "${query}"`);
-              return imgUrl;
-            }
-          }
+      const pages = Object.values(data.query?.pages || {}).sort(
+        (a, b) => (a.index || 99) - (b.index || 99)
+      );
+      for (const page of pages) {
+        const info = page?.imageinfo?.[0];
+        const imgUrl = info?.thumburl || info?.url;
+        if (imgUrl && isRelevantImage(imgUrl)) {
+          console.log(`🌅 Wikimedia Commons fallback found for "${query}" → ${page.title}`);
+          return imgUrl;
         }
       }
     }
